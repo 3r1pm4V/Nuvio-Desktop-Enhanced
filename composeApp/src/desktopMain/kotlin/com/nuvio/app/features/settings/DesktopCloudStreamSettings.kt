@@ -61,6 +61,7 @@ internal fun DesktopCloudStreamSettings(modifier: Modifier = Modifier) {
         } else {
             key(user.userId, profile.profileIndex) {
                 ScopedCatalogSettings(user.userId, profile.profileIndex)
+                DesktopCs3RuntimeLab()
             }
         }
     }

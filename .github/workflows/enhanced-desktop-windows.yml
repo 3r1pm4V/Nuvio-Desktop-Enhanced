@@ -1,4 +1,4 @@
-name: Enhanced Desktop CS3 v0.2 - Windows x64
+name: Enhanced Desktop CS3 v0.3 - Windows x64
 on:
   workflow_dispatch:
   push:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: enhanced-desktop-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   windows:
     runs-on: windows-2022
@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path 'local.properties')) { New-Item -Path 'local.properties' -ItemType File | Out-Null }
-      - name: Test CS3 catalog foundation
+      - name: Test CS3 catalog and JVM runtime
         shell: pwsh
         run: |
           & .\gradlew.bat :composeApp:desktopTest --tests 'com.nuvio.app.features.cloudstream.*' "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" --no-configuration-cache --stacktrace
@@ -60,7 +60,7 @@ jobs:
           Get-FileHash $msi[0].FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v7
         with:
-          name: Nuvio-Desktop-Enhanced-CS3-v0.2-windows-x64
+          name: Nuvio-Desktop-Enhanced-CS3-v0.3-windows-x64
           path: composeApp/build/compose/release-msis/*.msi
           if-no-files-found: error
           retention-days: 14
@@ -68,6 +68,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: CS3-catalog-test-results
+          name: CS3-v0.3-test-results
           path: composeApp/build/test-results/desktopTest/
           if-no-files-found: ignore
