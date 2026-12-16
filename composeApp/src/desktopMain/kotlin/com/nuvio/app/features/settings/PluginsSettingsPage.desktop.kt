@@ -7,6 +7,9 @@ import com.nuvio.app.features.plugins.PluginsSettingsPageContent
 
 internal actual fun LazyListScope.pluginsSettingsContent() {
     item {
+        DesktopCloudStreamSettings(modifier = Modifier.fillMaxWidth())
+    }
+    item {
         PluginsSettingsPageContent(
             modifier = Modifier.fillMaxWidth(),
         )
