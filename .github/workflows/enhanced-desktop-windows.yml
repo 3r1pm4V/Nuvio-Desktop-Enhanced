@@ -1,4 +1,4 @@
-name: Enhanced Desktop CS3 v0.4 - Windows x64
+name: Enhanced Desktop CS3 v0.5 - Windows x64
 on:
   workflow_dispatch:
   push:
@@ -44,11 +44,82 @@ jobs:
         run: |
           & .\gradlew.bat :composeApp:desktopTest --tests 'com.nuvio.app.features.cloudstream.*' "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" --no-configuration-cache --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package Windows MSI
-        shell: pwsh
+      - name: Prepare authorized Supabase client configuration (optional)
         env:
+          LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
           NUVIO_SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
           NUVIO_SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
+          NUVIO_SUPABASE_FALLBACK_URL: ${{ secrets.NUVIO_SUPABASE_FALLBACK_URL }}
+        shell: bash
+        run: |
+          umask 077
+          python - <<'PY'
+          import base64, json, os, re
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          def fail(message):
+              raise SystemExit("::error::" + message)
+
+          # Only copy the public Supabase settings. Never transfer signing or service credentials.
+          keys = ("NUVIO_SUPABASE_URL", "NUVIO_SUPABASE_ANON_KEY", "NUVIO_SUPABASE_FALLBACK_URL")
+          props = {}
+          encoded = os.environ.get("LOCAL_PROPERTIES_BASE64", "").strip()
+          if encoded:
+              try:
+                  raw = base64.b64decode("".join(encoded.split()), validate=True).decode("utf-8-sig")
+              except (ValueError, UnicodeError):
+                  fail("NUVIO_LOCAL_PROPERTIES_BASE64 is not valid UTF-8 Base64.")
+              for line in raw.splitlines():
+                  match = re.fullmatch(r"\s*(NUVIO_SUPABASE_(?:URL|ANON_KEY|FALLBACK_URL))\s*=\s*(.*?)\s*", line)
+                  if match:
+                      props[match[1]] = match[2]
+          direct_url = os.environ.get(keys[0], "").strip()
+          direct_key = os.environ.get(keys[1], "").strip()
+          if bool(direct_url) != bool(direct_key):
+              fail("Set both NUVIO_SUPABASE_URL and NUVIO_SUPABASE_ANON_KEY together.")
+          if direct_url:
+              props = {keys[0]: direct_url, keys[1]: direct_key}
+          fallback = os.environ.get(keys[2], "").strip()
+          if fallback:
+              props[keys[2]] = fallback
+          if not props.get(keys[0]) and not props.get(keys[1]) and not props.get(keys[2]):
+              print("::warning::No authorized backend secrets configured for Desktop. Cloud login and sync require configuration.")
+              raise SystemExit(0)
+          if not props.get(keys[0]) or not props.get(keys[1]):
+              fail("Incomplete authorized backend configuration. Set both Supabase repository secrets or NUVIO_LOCAL_PROPERTIES_BASE64.")
+          for name in (keys[0], keys[2]):
+              if not props.get(name):
+                  continue
+              value = props[name]
+              try:
+                  url = urlsplit(value)
+                  valid = url.scheme == "https" and bool(url.hostname) and not url.username and not url.password and not url.query and not url.fragment
+              except ValueError:
+                  valid = False
+              if not valid or any(c.isspace() or c in ('"', '\\', '$') for c in value):
+                  fail(name + " must be a valid HTTPS backend URL.")
+          key = props[keys[1]]
+          if key.startswith("sb_publishable_") and re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key):
+              pass
+          else:
+              try:
+                  parts = key.split(".")
+                  if len(parts) != 3 or not all(re.fullmatch(r"[A-Za-z0-9_-]+", part) for part in parts):
+                      raise ValueError()
+                  claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+                  if claims.get("role") != "anon":
+                      raise ValueError()
+              except (ValueError, TypeError, AttributeError, UnicodeError):
+                  fail("Use an authorized Supabase public publishable or legacy anon key, never a secret/service_role key.")
+          for name in keys:
+              if props.get(name):
+                  print("::add-mask::" + props[name])
+          Path("local.properties").write_text("".join(name + "=" + props[name] + "\n" for name in keys if props.get(name)), encoding="utf-8")
+          print("Authorized public client configuration is present; values hidden. Authentication must still be tested on-device.")
+          PY
+      - name: Package Windows MSI
+        shell: pwsh
         run: |
           & .\gradlew.bat :composeApp:packageReleaseMsi "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" "-Pcompose.desktop.packaging.checkJdkVendor=false" --no-configuration-cache --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -60,7 +131,7 @@ jobs:
           Get-FileHash $msi[0].FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v7
         with:
-          name: Nuvio-Desktop-Enhanced-CS3-v0.4-windows-x64
+          name: Nuvio-Desktop-Enhanced-CS3-v0.5-windows-x64
           path: composeApp/build/compose/release-msis/*.msi
           if-no-files-found: error
           retention-days: 14
@@ -68,6 +139,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: CS3-v0.4-test-results
+          name: CS3-v0.5-test-results
           path: composeApp/build/test-results/desktopTest/
           if-no-files-found: ignore

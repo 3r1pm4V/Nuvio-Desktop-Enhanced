@@ -8,6 +8,7 @@ import com.nuvio.app.features.addons.AddonManifest
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.AddonsUiState
 import com.nuvio.app.features.addons.enabledAddons
+import com.nuvio.app.features.cloudstream.Cs3OpenMedia
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.player.PlayerPlaybackSnapshot
@@ -925,7 +926,7 @@ object WatchProgressRepository {
             parentMetaId = contentId,
             parentMetaType = cached?.parentMetaType ?: contentType,
             videoId = videoId,
-            title = cached?.title?.takeIf { it.isNotBlank() } ?: contentId,
+            title = if (Cs3OpenMedia.matches(contentId, videoId)) Cs3OpenMedia.title else cached?.title?.takeIf { it.isNotBlank() } ?: contentId,
             logo = cached?.logo,
             poster = cached?.poster,
             background = cached?.background,

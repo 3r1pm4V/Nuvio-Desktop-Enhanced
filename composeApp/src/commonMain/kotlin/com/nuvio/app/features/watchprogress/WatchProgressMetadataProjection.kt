@@ -1,5 +1,6 @@
 package com.nuvio.app.features.watchprogress
 
+import com.nuvio.app.features.cloudstream.Cs3OpenMedia
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.tracking.WatchProgressSource
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -45,10 +46,10 @@ internal fun enrichWatchProgressEntry(
 }
 
 internal fun WatchProgressEntry.needsRemoteMetadataEnrichment(): Boolean =
-    title.isBlank() ||
+    !Cs3OpenMedia.matches(parentMetaId, videoId) && (title.isBlank() ||
         title.equals(parentMetaId, ignoreCase = true) ||
         poster.isNullOrBlank() ||
-        background.isNullOrBlank()
+        background.isNullOrBlank())
 
 internal class ProviderProgressMetadataOverlay {
     private val lock = SynchronizedObject()

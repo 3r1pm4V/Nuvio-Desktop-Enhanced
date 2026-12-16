@@ -62,6 +62,7 @@ internal fun DesktopCloudStreamSettings(modifier: Modifier = Modifier) {
             key(user.userId, profile.profileIndex) {
                 ScopedCatalogSettings(user.userId, profile.profileIndex)
                 DesktopCs3RuntimeLab()
+                Cs3SyncTestPanel(showPlaybackControls = false)
             }
         }
     }
