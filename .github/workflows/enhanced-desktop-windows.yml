@@ -1,4 +1,4 @@
-name: Enhanced Desktop CS3 v0.3 - Windows x64
+name: Enhanced Desktop CS3 v0.4 - Windows x64
 on:
   workflow_dispatch:
   push:
@@ -60,7 +60,7 @@ jobs:
           Get-FileHash $msi[0].FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v7
         with:
-          name: Nuvio-Desktop-Enhanced-CS3-v0.3-windows-x64
+          name: Nuvio-Desktop-Enhanced-CS3-v0.4-windows-x64
           path: composeApp/build/compose/release-msis/*.msi
           if-no-files-found: error
           retention-days: 14
@@ -68,6 +68,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: CS3-v0.3-test-results
+          name: CS3-v0.4-test-results
           path: composeApp/build/test-results/desktopTest/
           if-no-files-found: ignore

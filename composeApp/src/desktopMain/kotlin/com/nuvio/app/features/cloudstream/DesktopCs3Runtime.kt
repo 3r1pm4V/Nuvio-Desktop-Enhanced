@@ -1,6 +1,9 @@
 package com.nuvio.app.features.cloudstream
 
 import java.net.URI
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +49,12 @@ internal class DesktopCs3Runtime(
             provider.search(term).take(100).also { items ->
                 require(items.all { it.providerId == provider.id && it.data.isNotBlank() })
             }
+        }
+
+    /** Concurrent, bounded catalog search. One provider failure does not discard other results. */
+    suspend fun searchAll(query: String): Map<String, DesktopCs3Result<List<CloudStreamSearchItem>>> =
+        coroutineScope {
+            registry.keys.map { id -> async { id to search(id, query) } }.awaitAll().toMap()
         }
 
     suspend fun load(item: CloudStreamSearchItem): DesktopCs3Result<CloudStreamLoadItem> =
@@ -137,4 +146,4 @@ internal object DesktopCs3FixtureProvider : DesktopCs3Provider {
     }
 }
 
-internal fun desktopCs3FixtureRuntime() = DesktopCs3Runtime(listOf(DesktopCs3FixtureProvider))
+internal fun desktopCs3FixtureRuntime() = DesktopCs3Runtime(listOf(DesktopCs3FixtureProvider, DesktopCs3OpenMediaProvider))

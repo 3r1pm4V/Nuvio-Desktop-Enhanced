@@ -19,7 +19,8 @@ import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioSurfaceCard
 import com.nuvio.app.features.cloudstream.CloudStreamLoadItem
 import com.nuvio.app.features.cloudstream.CloudStreamSearchItem
-import com.nuvio.app.features.cloudstream.DesktopCs3FixtureProvider
+import com.nuvio.app.features.cloudstream.Cs3OpenMedia
+import com.nuvio.app.features.cloudstream.LocalCs3OpenMediaPlayback
 import com.nuvio.app.features.cloudstream.DesktopCs3Result
 import com.nuvio.app.features.cloudstream.desktopCs3FixtureRuntime
 import kotlinx.coroutines.launch
@@ -28,8 +29,9 @@ import kotlinx.coroutines.launch
 internal fun DesktopCs3RuntimeLab() {
     val runtime = remember { desktopCs3FixtureRuntime() }
     val scope = rememberCoroutineScope()
+    val playOpenMedia = LocalCs3OpenMediaPlayback.current
     var expanded by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("Desktop") }
+    var query by remember { mutableStateOf("Big Buck Bunny") }
     var results by remember { mutableStateOf(emptyList<CloudStreamSearchItem>()) }
     var detail by remember { mutableStateOf<CloudStreamLoadItem?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -46,10 +48,10 @@ internal fun DesktopCs3RuntimeLab() {
 
     NuvioSurfaceCard {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("JVM runtime lab", style = MaterialTheme.typography.titleMedium)
+            Text("JVM runtime lab & open media", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Offline bundled sample. Tests search, metadata, episodes and link resolution. " +
-                    "No downloadable CS3 execution or video playback.",
+                "Search Big Buck Bunny for playable open media, or Desktop for the offline episode fixture. " +
+                    "Downloaded Android CS3 plugins are not executable.",
                 style = MaterialTheme.typography.bodySmall,
             )
             TextButton(onClick = { expanded = !expanded }, enabled = !busy) {
@@ -57,19 +59,21 @@ internal fun DesktopCs3RuntimeLab() {
             }
             if (expanded) {
                 NuvioInputField(value = query, onValueChange = { query = it.take(200) }, placeholder = "Search sample")
-                NuvioPrimaryButton(text = if (busy) "Working…" else "Search fixture", enabled = !busy && query.isNotBlank(),
+                NuvioPrimaryButton(text = if (busy) "Working…" else "Search built-in providers", enabled = !busy && query.isNotBlank(),
                     onClick = {
                         val term = query
                         launchOperation {
                             results = emptyList()
                             detail = null
-                            when (val result = runtime.search(DesktopCs3FixtureProvider.id, term)) {
-                                is DesktopCs3Result.Success -> {
-                                    results = result.value
-                                    message = "${results.size} sample results"
+                            val response = runtime.searchAll(term)
+                            results = response.values.flatMap { result ->
+                                when (result) {
+                                    is DesktopCs3Result.Success -> result.value
+                                    is DesktopCs3Result.Failure -> emptyList()
                                 }
-                                is DesktopCs3Result.Failure -> message = result.message
                             }
+                            val failed = response.values.count { it is DesktopCs3Result.Failure }
+                            message = "${results.size} results" + if (failed > 0) " · $failed providers failed" else ""
                         }
                     })
                 results.forEach { item ->
@@ -84,7 +88,37 @@ internal fun DesktopCs3RuntimeLab() {
                     }) { Text(item.name) }
                 }
                 detail?.let { loaded ->
-                    Text("${loaded.name} · ${loaded.episodes.size} episodes")
+                    Text(loaded.name + if (loaded.episodes.isNotEmpty()) " · ${loaded.episodes.size} episodes" else "")
+                    loaded.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (loaded.providerId == Cs3OpenMedia.providerId && loaded.data == Cs3OpenMedia.contentId) {
+                        Text(Cs3OpenMedia.licenseUrl, style = MaterialTheme.typography.bodySmall)
+                        if (playOpenMedia != null) {
+                            TextButton(enabled = !busy, onClick = {
+                                launchOperation {
+                                    when (val result = runtime.resolve(loaded)) {
+                                        is DesktopCs3Result.Success -> {
+                                            val source = result.value.singleOrNull()
+                                            if (source != null && source == Cs3OpenMedia.source) playOpenMedia(source, false)
+                                            else message = "No allowed media source."
+                                        }
+                                        is DesktopCs3Result.Failure -> message = result.message
+                                    }
+                                }
+                            }) { Text("Play / Resume") }
+                            TextButton(enabled = !busy, onClick = {
+                                launchOperation {
+                                    when (val result = runtime.resolve(loaded)) {
+                                        is DesktopCs3Result.Success -> {
+                                            val source = result.value.singleOrNull()
+                                            if (source != null && source == Cs3OpenMedia.source) playOpenMedia(source, true)
+                                            else message = "No allowed media source."
+                                        }
+                                        is DesktopCs3Result.Failure -> message = result.message
+                                    }
+                                }
+                            }) { Text("Play from beginning") }
+                        }
+                    }
                     loaded.episodes.forEach { episode ->
                         TextButton(enabled = !busy, onClick = {
                             launchOperation {

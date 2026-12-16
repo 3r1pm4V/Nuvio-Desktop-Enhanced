@@ -120,6 +120,9 @@ import com.nuvio.app.features.home.opensDetails
 import com.nuvio.app.features.home.components.shouldBlurContinueWatchingArtwork
 import com.nuvio.app.features.library.LibraryItem
 import com.nuvio.app.features.library.LibraryMembershipLookup
+import com.nuvio.app.features.cloudstream.CloudStreamPlaybackSource
+import com.nuvio.app.features.cloudstream.Cs3OpenMedia
+import com.nuvio.app.features.cloudstream.LocalCs3OpenMediaPlayback
 import com.nuvio.app.features.library.LocalLibraryMembershipLookup
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.LibrarySection
@@ -1228,8 +1231,19 @@ internal fun MainAppContent(
             )
         }
 
+        fun openCs3OpenMedia(source: CloudStreamPlaybackSource, startFromBeginning: Boolean) {
+            val progress = WatchProgressRepository.progressForVideo(
+                videoId = Cs3OpenMedia.contentId,
+                parentMetaId = Cs3OpenMedia.contentId,
+            )
+            val launch = Cs3OpenMedia.launch(activePlaybackProfileId, source, progress, startFromBeginning)
+                ?: return
+            val launchId = PlayerLaunchStore.put(launch)
+            navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
+        }
+
         fun canPlayContinueWatching(item: ContinueWatchingItem): Boolean =
-            item.isCloudLibraryContinueWatchingItem() || playbackAvailability.canPlay(
+            Cs3OpenMedia.matches(item.parentMetaId, item.videoId) || item.isCloudLibraryContinueWatchingItem() || playbackAvailability.canPlay(
                 type = item.parentMetaType,
                 videoId = item.videoId,
                 parentMetaId = item.parentMetaId,
@@ -1238,12 +1252,14 @@ internal fun MainAppContent(
             )
 
         fun canSelectContinueWatchingStreams(item: ContinueWatchingItem): Boolean =
-            !item.isCloudLibraryContinueWatchingItem() &&
+            !Cs3OpenMedia.matches(item.parentMetaId, item.videoId) && !item.isCloudLibraryContinueWatchingItem() &&
                 playbackAvailability.canStream(item.parentMetaType, item.videoId)
 
         val openContinueWatching: (ContinueWatchingItem, Boolean, Boolean) -> Unit = { item, manualSelection, startFromBeginning ->
             resumePromptItem = null
-            if (item.isCloudLibraryContinueWatchingItem()) {
+            if (Cs3OpenMedia.matches(item.parentMetaId, item.videoId)) {
+                openCs3OpenMedia(Cs3OpenMedia.source, startFromBeginning)
+            } else if (item.isCloudLibraryContinueWatchingItem()) {
                 coroutineScope.launch {
                     when (
                         val lookup = CloudLibraryRepository.findPlaybackTargetForProgressResult(
@@ -1308,6 +1324,7 @@ internal fun MainAppContent(
 
         val onContinueWatchingClick: (ContinueWatchingItem) -> Unit = { item ->
             if (
+                !Cs3OpenMedia.matches(item.parentMetaId, item.videoId) &&
                 !item.isCloudLibraryContinueWatchingItem() &&
                 continueWatchingPreferencesUiState.clickAction.opensDetails(item)
             ) {
@@ -1412,6 +1429,7 @@ internal fun MainAppContent(
                     LocalNativeNavigationBarHidden provides (currentRoute?.hidesNavigationBar == true),
                     LocalVerticalBarPadding provides if (drawsUnderVerticalBar) verticalBarPadding else PaddingValues(),
                     LocalLibraryMembershipLookup provides libraryMembershipLookup,
+                    LocalCs3OpenMediaPlayback provides ::openCs3OpenMedia,
                 ) {
                 val navigateBack = {
                     val routeAtRequest = navController.currentRoute

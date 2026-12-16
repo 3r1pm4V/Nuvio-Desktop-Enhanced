@@ -1,4 +1,4 @@
-# Nuvio Desktop Enhanced CS3 v0.3
+# Nuvio Desktop Enhanced CS3 v0.4
 
 Nhánh phát triển Windows x64 từ NuvioDesktop GPL-3.0 và catalog foundation v0.1. Giữ nguyên LICENSE/notice.
 
@@ -17,5 +17,13 @@ Nhánh phát triển Windows x64 từ NuvioDesktop GPL-3.0 và catalog foundatio
 - Unit test: giữ ID tập khi sắp xếp, từ chối tập không thuộc metadata/provider lạ/URL không hợp lệ, timeout và cancellation. Không tải JAR/DEX/CS3 từ mạng.
 - Đây là API adapter nguồn JVM thử nghiệm, chưa tương thích SDK CloudStream Android, không phải sandbox. Các provider từ repo vẫn chỉ có metadata; v0.4 cần adapter được phép, kiểm thử phát và tích hợp tìm kiếm.
 
+## v0.4 — Playback + tiếp tục xem (gộp 0.4/0.5)
+- Settings > Plugins > CloudStream > JVM runtime lab & open media: search Big Buck Bunny, chọn kết quả, Play / Resume hoặc Play from beginning. Search Desktop vẫn kiểm thử 3 tập offline.
+- Provider Kotlin JVM biên dịch sẵn, tìm kiếm song song có giới hạn và timeout theo provider. Không chạy plugin Android từ repo.
+- Big Buck Bunny © 2008 Blender Foundation, CC BY 3.0: https://peach.blender.org/about/ . W3C test media: https://www.w3.org/2010/05/video/mediaevents . Stream MP4 HTTPS theo danh mục cố định; không nhúng video vào MSI. Phát qua player Nuvio hiện có, giữ nguyên credit của nguồn. Kết nối phát thực tế chưa kiểm chứng.
+- Dùng WatchProgressRepository hiện có và ID ổn định cs3open:blender:big-buck-bunny:2008, profile hiện hành; resume theo ID chính xác, mở lại từ Continue Watching, phát lại từ đầu nếu muốn. Không tạo backend hoặc ghi trực tiếp bảng mới. Đồng bộ phụ thuộc backend/nguồn progress đã cấu hình, chưa kiểm thử Android ↔ Windows (Android fork chưa có adapter cùng ID).
+- Test JVM: kết quả search/resolve, chặn URL ngoài allowlist, resume/restart/ID sai/completed. Cần test seek, lỗi mạng, đóng/mở app, đổi profile, sync, và source headers/subtitles với provider được cấp phép khác. Chưa thay đổi cơ chế EOF/seek native vì chưa tái hiện lỗi Windows.
+- Bản này chỉ có open-media provider mẫu và fixture; không tích hợp provider CS3 bên ngoài hay search toàn ứng dụng.
+
 ## Phạm vi
-Chưa tích hợp tìm kiếm/phát qua CS3 bên ngoài lab. Cần chọn provider hợp pháp có mã nguồn, xác minh giấy phép và chuyển sang API adapter JVM. Nuvio JavaScript plugin hiện tại vẫn dùng hệ thống cũ. Auto-refresh metadata chỉ chạy khi mở Settings, không có dịch vụ update nền. Không truyền URL chứa credentials/token vào repo catalog. Không khẳng định runtime/cài đè/kết nối backend nếu chưa test thiết bị.
+Chưa tích hợp tìm kiếm/phát provider CS3 bên ngoài catalog/lab. Cần chọn provider hợp pháp có mã nguồn, xác minh giấy phép và chuyển sang API adapter JVM. Nuvio JavaScript plugin hiện tại vẫn dùng hệ thống cũ. Auto-refresh metadata chỉ chạy khi mở Settings, không có dịch vụ update nền. Không truyền URL chứa credentials/token vào repo catalog. Không khẳng định runtime/cài đè/kết nối backend nếu chưa test thiết bị.
