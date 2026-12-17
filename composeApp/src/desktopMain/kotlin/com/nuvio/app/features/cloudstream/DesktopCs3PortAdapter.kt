@@ -7,6 +7,7 @@ package com.nuvio.app.features.cloudstream
  */
 internal abstract class PortedMainApi {
     abstract val providerId: String
+    open val historyAliases: Set<String> get() = emptySet()
     abstract suspend fun search(query: String): List<PortedSearch>
     abstract suspend fun load(data: String): PortedTitle?
     abstract suspend fun loadLinks(
@@ -44,6 +45,8 @@ internal class DesktopCs3PortAdapter(private val api: PortedMainApi) : DesktopCs
     override val id: String = api.providerId.also {
         require(it.matches(Regex("[a-z0-9][a-z0-9._-]{0,79}")))
     }
+
+    override val historyAliases: Set<String> = api.historyAliases.toSet()
 
     override suspend fun search(query: String): List<CloudStreamSearchItem> =
         api.search(query).take(100).map { row ->

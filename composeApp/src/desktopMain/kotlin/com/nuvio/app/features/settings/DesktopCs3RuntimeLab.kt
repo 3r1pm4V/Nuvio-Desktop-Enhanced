@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +24,10 @@ import com.nuvio.app.features.cloudstream.Cs3OpenMedia
 import com.nuvio.app.features.cloudstream.LocalCs3OpenMediaPlayback
 import com.nuvio.app.features.cloudstream.DesktopCs3Result
 import com.nuvio.app.features.cloudstream.desktopCs3FixtureRuntime
+import com.nuvio.app.features.cloudstream.Cs3HistorySync
+import com.nuvio.app.features.cloudstream.DesktopHistoryMatch
+import com.nuvio.app.features.cloudstream.findHistoryCandidate
+import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.coroutines.launch
 
 @Composable
@@ -30,6 +35,10 @@ internal fun DesktopCs3RuntimeLab() {
     val runtime = remember { desktopCs3FixtureRuntime() }
     val scope = rememberCoroutineScope()
     val playOpenMedia = LocalCs3OpenMediaPlayback.current
+    val history by Cs3HistorySync.state.collectAsState()
+    val profile by ProfileRepository.state.collectAsState()
+    val historyRows = profile.activeProfile?.profileIndex?.let(history::visibleRows).orEmpty()
+    var historyMessage by remember(history.scopeKey, profile.activeProfile?.profileIndex) { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("Big Buck Bunny") }
     var results by remember { mutableStateOf(emptyList<CloudStreamSearchItem>()) }
@@ -58,6 +67,22 @@ internal fun DesktopCs3RuntimeLab() {
                 Text(if (expanded) "Hide diagnostic" else "Open diagnostic")
             }
             if (expanded) {
+                if (historyRows.isNotEmpty()) {
+                    Text("Synced history — provider matching", color = MaterialTheme.colorScheme.onSurface)
+                    historyRows.filterNot { it.completed }.distinctBy { it.title_key }.take(12).forEach { row ->
+                        TextButton(enabled = !busy, onClick = {
+                            launchOperation {
+                                historyMessage = when (val matched = runtime.findHistoryCandidate(row)) {
+                                    is DesktopHistoryMatch.Unavailable -> matched.reason
+                                    is DesktopHistoryMatch.Candidate -> "Candidate: " + matched.detail.name +
+                                        (matched.episode?.let { " · " + it.name } ?: "") +
+                                        " · confirm title before playback. No stream requested."
+                                }
+                            }
+                        }) { Text(row.title + " · " + (row.provider ?: "Unknown source")) }
+                    }
+                    historyMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
                 NuvioInputField(value = query, onValueChange = { query = it.take(200) }, placeholder = "Search sample")
                 NuvioPrimaryButton(text = if (busy) "Working…" else "Search built-in providers", enabled = !busy && query.isNotBlank(),
                     onClick = {

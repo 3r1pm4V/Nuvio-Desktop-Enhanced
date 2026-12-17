@@ -19,6 +19,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal interface DesktopCs3Provider {
     val id: String
+    // Reviewed explicit aliases from Android history; never infer a provider from a title.
+    val historyAliases: Set<String> get() = emptySet()
     suspend fun search(query: String): List<CloudStreamSearchItem>
     suspend fun load(data: String): CloudStreamLoadItem
     suspend fun loadLinks(data: String): List<CloudStreamPlaybackSource>
@@ -40,6 +42,13 @@ internal class DesktopCs3Runtime(
     init {
         require(registry.size == providers.size && registry.keys.none { it.isBlank() })
         require(timeoutMs > 0)
+    }
+
+    internal fun historyProviderIds(label: String): List<String> {
+        val normalized = historyLabel(label)
+        return registry.values.filter { provider ->
+            provider.historyAliases.any { historyLabel(it) == normalized }
+        }.map { it.id }
     }
 
     suspend fun search(providerId: String, query: String): DesktopCs3Result<List<CloudStreamSearchItem>> =

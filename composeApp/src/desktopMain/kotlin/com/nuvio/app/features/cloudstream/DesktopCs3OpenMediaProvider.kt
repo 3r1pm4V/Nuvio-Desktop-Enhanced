@@ -6,6 +6,7 @@ package com.nuvio.app.features.cloudstream
  */
 internal object OpenMediaPortSource : PortedMainApi() {
     override val providerId = Cs3OpenMedia.providerId
+    override val historyAliases = setOf(Cs3OpenMedia.providerId)
 
     override suspend fun search(query: String): List<PortedSearch> =
         if (Cs3OpenMedia.title.contains(query, ignoreCase = true)) {
