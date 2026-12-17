@@ -12,6 +12,24 @@ import kotlin.test.assertTrue
 
 class DesktopCs3RuntimeTest {
     @Test
+    fun catalogCacheExpiresAndEvictsOldest() = runTest {
+        var now = 0L
+        val cache = DesktopCs3SearchCache(2, 10L) { now }
+        val items = listOf(CloudStreamSearchItem("test", "id", "Movie", CloudStreamTvType.Movie))
+        val first = "test" to "a"
+        val second = "test" to "b"
+        val third = "test" to "c"
+        cache.put(first, items)
+        cache.put(second, items)
+        assertEquals(items, cache.get(first))
+        cache.put(third, items)
+        assertEquals(null, cache.get(second))
+        now = 10L
+        assertEquals(null, cache.get(first))
+        assertEquals(null, cache.get(third))
+    }
+
+    @Test
     fun preservesEpisodePayloadAcrossSorting() = runTest {
         val runtime = DesktopCs3Runtime(listOf(DesktopCs3FixtureProvider), StandardTestDispatcher(testScheduler))
         val search = assertIs<DesktopCs3Result.Success<List<CloudStreamSearchItem>>>(

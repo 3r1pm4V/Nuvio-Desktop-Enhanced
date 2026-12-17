@@ -72,7 +72,7 @@ private fun playbackRequest(
 
 @Composable
 internal actual fun Cs3ProviderSearchSection(query: String) {
-    val runtime = remember { desktopCs3FixtureRuntime() }
+    val runtime = remember { sharedDesktopCs3Runtime }
     val play = LocalCs3PortedPlayback.current
     val active = LocalScreenActive.current
     var enabled by remember { mutableStateOf(providerNames.keys.filter { DesktopProviderPreferences.enabled(it) }.toSet()) }
@@ -166,7 +166,9 @@ private fun ProviderTitleDialog(
 ) {
     var detail by remember(item) { mutableStateOf<CloudStreamLoadItem?>(null) }
     var error by remember(item) { mutableStateOf<String?>(null) }
-    LaunchedEffect(item) {
+    var retry by remember(item) { mutableStateOf(0) }
+    LaunchedEffect(item, retry) {
+        error = null
         when (val result = runtime.load(item)) {
             is DesktopCs3Result.Success -> detail = result.value
             is DesktopCs3Result.Failure -> error = result.message
@@ -177,6 +179,7 @@ private fun ProviderTitleDialog(
     else AlertDialog(
         onDismissRequest = onDismiss, title = { Text(item.name) },
         text = { if (error == null) CircularProgressIndicator() else Text(error.orEmpty()) },
+        dismissButton = { if (error != null) TextButton(onClick = { retry++ }) { Text("Retry") } },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }
@@ -186,7 +189,7 @@ internal actual fun Cs3HistoryPlaybackDialog(
     row: Cs3HistoryRow, startFromBeginning: Boolean, onDismiss: () -> Unit,
     onPlay: (Cs3PortedPlaybackRequest) -> Unit,
 ) {
-    val runtime = remember { desktopCs3FixtureRuntime() }
+    val runtime = remember { sharedDesktopCs3Runtime }
     var matched by remember(row) { mutableStateOf<DesktopHistoryMatch?>(null) }
     LaunchedEffect(row) { matched = runtime.findHistoryCandidate(row) }
     when (val candidate = matched) {
@@ -245,11 +248,18 @@ internal fun ProviderResolveDialog(
         mutableStateOf<DesktopCs3PlaybackStep>(DesktopCs3PlaybackStep.ChooseEpisode)
     }
     var resume by remember(detail, historyPositionMs) { mutableStateOf(historyPositionMs ?: 0L) }
+    var activeDetail by remember(detail) { mutableStateOf(detail) }
+    var alternative by remember(detail) { mutableStateOf<Pair<CloudStreamLoadItem, CloudStreamEpisode?>?>(null) }
+    var findingAlternative by remember(detail) { mutableStateOf(false) }
+    var alternativeMessage by remember(detail) { mutableStateOf("") }
     fun resolve(episode: CloudStreamEpisode?) {
-        if (step is DesktopCs3PlaybackStep.Resolving) return
+        if (step is DesktopCs3PlaybackStep.Resolving || findingAlternative) return
+        alternative = null
+        alternativeMessage = ""
+        val target = activeDetail
         step = DesktopCs3PlaybackStep.Resolving(episode)
         scope.launch {
-            step = resolvedPlaybackStep(episode, runtime.resolve(detail, episode))
+            step = resolvedPlaybackStep(episode, runtime.resolve(target, episode))
         }
     }
     val current = step
@@ -258,11 +268,11 @@ internal fun ProviderResolveDialog(
         containerColor = colors.surfaceDialog,
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textPrimary,
-        title = { Text(detail.name) },
+        title = { Text(activeDetail.name) },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(listOfNotNull(providerName(detail.providerId), detail.year?.toString(),
-                    detail.type.nuvioType, detail.episodes.size.takeIf { it > 0 }?.let { "$it episodes" })
+                Text(listOfNotNull(providerName(activeDetail.providerId), activeDetail.year?.toString(),
+                    activeDetail.type.nuvioType, activeDetail.episodes.size.takeIf { it > 0 }?.let { "$it episodes" })
                     .joinToString(" · "), color = colors.textSecondary)
                 // The episode list and the source list are mutually exclusive. Reset scroll
                 // when changing steps, so a long series can never hide the resolved sources.
@@ -271,6 +281,11 @@ internal fun ProviderResolveDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         when (current) {
                             DesktopCs3PlaybackStep.ChooseEpisode -> {
+                                item {
+                                    activeDetail.description?.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, color = colors.textSecondary, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
                                 if (historyPositionMs != null) {
                                     item {
                                         Text("From Android history. Confirm the title and episode before playing.")
@@ -310,7 +325,7 @@ internal fun ProviderResolveDialog(
                                 }
                                 items(current.sources) { source ->
                                     NuvioPrimaryButton(text = "Play · " + source.name, onClick = {
-                                        onPlay(playbackRequest(detail, current.episode, source, historyPositionMs?.let { resume }))
+                                        onPlay(playbackRequest(activeDetail, current.episode, source, historyPositionMs?.let { resume }))
                                     })
                                 }
                             }
@@ -318,6 +333,32 @@ internal fun ProviderResolveDialog(
                                 Text(current.episode?.name ?: "Movie", style = MaterialTheme.typography.titleMedium)
                                 Text(current.message, color = colors.textPrimary)
                                 NuvioPrimaryButton(text = "Retry", onClick = { resolve(current.episode) })
+                                // Only offer a catalog match. No embed extraction or automatic playback.
+                                val other = providerNames.keys.firstOrNull {
+                                    it != activeDetail.providerId && DesktopProviderPreferences.enabled(it)
+                                }
+                                if (other != null && !findingAlternative && alternative == null) {
+                                    TextButton(onClick = {
+                                        findingAlternative = true
+                                        alternativeMessage = ""
+                                        val target = activeDetail
+                                        scope.launch {
+                                            alternative = runtime.findCatalogAlternative(target, current.episode, other)
+                                            findingAlternative = false
+                                            if (alternative == null) alternativeMessage = "No unique matching title, year and episode."
+                                        }
+                                    }) { Text("Find matching title in " + providerName(other)) }
+                                }
+                                if (findingAlternative) CircularProgressIndicator()
+                                if (alternativeMessage.isNotBlank()) Text(alternativeMessage, color = colors.textSecondary)
+                                alternative?.let { (candidate, candidateEpisode) ->
+                                    Text("${candidate.name} · ${candidate.year} · ${providerName(candidate.providerId)}")
+                                    candidateEpisode?.let { Text(it.name) }
+                                    NuvioPrimaryButton(text = "Confirm alternate provider", onClick = {
+                                        activeDetail = candidate
+                                        resolve(candidateEpisode)
+                                    })
+                                }
                             }
                         }
                     }
@@ -326,7 +367,12 @@ internal fun ProviderResolveDialog(
         },
         dismissButton = {
             if (current !is DesktopCs3PlaybackStep.ChooseEpisode && current !is DesktopCs3PlaybackStep.Resolving) {
-                TextButton(onClick = { step = DesktopCs3PlaybackStep.ChooseEpisode }) {
+                TextButton(enabled = !findingAlternative, onClick = {
+                    activeDetail = detail
+                    alternative = null
+                    alternativeMessage = ""
+                    step = DesktopCs3PlaybackStep.ChooseEpisode
+                }) {
                     Text(if (historyPositionMs != null) "Back" else "Choose another episode", color = colors.textPrimary)
                 }
             }

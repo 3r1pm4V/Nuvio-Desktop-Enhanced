@@ -58,3 +58,30 @@ internal suspend fun DesktopCs3Runtime.findHistoryCandidate(row: Cs3HistoryRow):
     }
     return DesktopHistoryMatch.Candidate(detail, episode, row.position_ms, row.duration_ms)
 }
+
+/** Catalog-only alternative match: verify exact title, year and explicit episode.
+ * A caller must still ask the user to confirm the alternate provider. */
+internal suspend fun DesktopCs3Runtime.findCatalogAlternative(
+    detail: CloudStreamLoadItem,
+    episode: CloudStreamEpisode?,
+    targetProviderId: String,
+): Pair<CloudStreamLoadItem, CloudStreamEpisode?>? {
+    if (targetProviderId == detail.providerId || detail.year == null) return null
+    if (detail.type.nuvioType !in setOf("movie", "series")) return null
+    val candidates = (search(targetProviderId, detail.name) as? DesktopCs3Result.Success<List<CloudStreamSearchItem>>)?.value ?: return null
+    val item = candidates.filter {
+        it.providerId == targetProviderId && it.year == detail.year &&
+            it.type.nuvioType == detail.type.nuvioType && historyLabel(it.name) == historyLabel(detail.name)
+    }.distinctBy { it.data }.singleOrNull() ?: return null
+    val loaded = (load(item) as? DesktopCs3Result.Success<CloudStreamLoadItem>)?.value ?: return null
+    if (loaded.year != detail.year || loaded.type.nuvioType != detail.type.nuvioType ||
+        historyLabel(loaded.name) != historyLabel(detail.name)) return null
+    if (detail.type.nuvioType == "movie") {
+        return if (episode == null && detail.episodes.isEmpty() && loaded.episodes.isEmpty()) loaded to null else null
+    }
+    if (episode == null || episode.numberInferred || episode.season == null || episode.episode == null) return null
+    val match = loaded.episodes.filter {
+        !it.numberInferred && it.season == episode.season && it.episode == episode.episode
+    }.singleOrNull() ?: return null
+    return loaded to match
+}

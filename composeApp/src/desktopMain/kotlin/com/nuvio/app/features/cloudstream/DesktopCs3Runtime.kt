@@ -7,6 +7,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -38,6 +40,7 @@ internal class DesktopCs3Runtime(
 ) {
     private val registry = providers.associateBy { it.id }
     private val permits = Semaphore(2)
+    private val searchCache = DesktopCs3SearchCache()
 
     init {
         require(registry.size == providers.size && registry.keys.none { it.isBlank() })
@@ -51,14 +54,19 @@ internal class DesktopCs3Runtime(
         }.map { it.id }
     }
 
-    suspend fun search(providerId: String, query: String): DesktopCs3Result<List<CloudStreamSearchItem>> =
-        run(providerId) { provider ->
-            val term = query.trim()
-            require(term.isNotEmpty() && term.length <= 200)
+    suspend fun search(providerId: String, query: String): DesktopCs3Result<List<CloudStreamSearchItem>> {
+        val term = query.trim()
+        if (term.isEmpty() || term.length > 200) return DesktopCs3Result.Failure("Invalid search query.")
+        val key = providerId to term
+        searchCache.get(key)?.let { return DesktopCs3Result.Success(it) }
+        val result = run(providerId) { provider ->
             provider.search(term).take(100).also { items ->
                 require(items.all { it.providerId == provider.id && it.data.isNotBlank() })
             }
         }
+        if (result is DesktopCs3Result.Success && result.value.isNotEmpty()) searchCache.put(key, result.value)
+        return result
+    }
 
     /** Concurrent, bounded catalog search. One provider failure does not discard other results. */
     suspend fun searchAll(query: String): Map<String, DesktopCs3Result<List<CloudStreamSearchItem>>> =
@@ -165,5 +173,30 @@ internal fun desktopCs3FixtureRuntime() = DesktopCs3Runtime(
         DesktopCs3NguonCProvider,
     )
 )
+
+// Bounded process-only catalog cache; never retains resolved media or credentials.
+internal class DesktopCs3SearchCache(
+    private val maxEntries: Int = 48,
+    private val ttlNanos: Long = 30_000_000_000L,
+    private val clock: () -> Long = System::nanoTime,
+) {
+    private data class Entry(val items: List<CloudStreamSearchItem>, val inserted: Long)
+    private val mutex = Mutex()
+    private val entries = LinkedHashMap<Pair<String, String>, Entry>(16, 0.75f, true)
+    init { require(maxEntries > 0 && ttlNanos > 0) }
+    suspend fun get(key: Pair<String, String>): List<CloudStreamSearchItem>? = mutex.withLock {
+        val entry = entries[key] ?: return@withLock null
+        if (clock() - entry.inserted >= ttlNanos) {
+            entries.remove(key)
+            null
+        } else entry.items
+    }
+    suspend fun put(key: Pair<String, String>, items: List<CloudStreamSearchItem>) = mutex.withLock {
+        entries[key] = Entry(items.toList(), clock())
+        while (entries.size > maxEntries) entries.remove(entries.keys.first())
+    }
+}
+
+internal val sharedDesktopCs3Runtime by lazy { desktopCs3FixtureRuntime() }
 
 private class NoDirectCs3Source : Exception()

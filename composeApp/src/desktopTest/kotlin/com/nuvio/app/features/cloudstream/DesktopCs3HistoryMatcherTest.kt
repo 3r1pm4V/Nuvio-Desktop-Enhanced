@@ -13,12 +13,13 @@ class DesktopCs3HistoryMatcherTest {
         private val duplicateTitle: Boolean = false,
         private val duplicateEpisode: Boolean = false,
         private val inferred: Boolean = false,
+        private val year: Int? = null,
     ) : DesktopCs3Provider {
         override suspend fun search(query: String) = listOf(
-            CloudStreamSearchItem(id, "title-a", "Phim thử", CloudStreamTvType.TvSeries),
+            CloudStreamSearchItem(id, "title-a", "Phim thử", CloudStreamTvType.TvSeries, year = year),
         ) + if (duplicateTitle) listOf(CloudStreamSearchItem(id, "title-b", "Phim thử", CloudStreamTvType.TvSeries)) else emptyList()
         override suspend fun load(data: String) = CloudStreamLoadItem(id, data, "Phim thử", CloudStreamTvType.TvSeries,
-            episodes = listOf(CloudStreamEpisode("opaque-y", "Tập 2", 1, 2, numberInferred = inferred),
+            year = year, episodes = listOf(CloudStreamEpisode("opaque-y", "Tập 2", 1, 2, numberInferred = inferred),
                 CloudStreamEpisode("opaque-x", "Tập 1", 1, 1)) +
                 if (duplicateEpisode) listOf(CloudStreamEpisode("opaque-z", "Tập 2", 1, 2)) else emptyList())
         override suspend fun loadLinks(data: String): List<CloudStreamPlaybackSource> =
@@ -27,6 +28,17 @@ class DesktopCs3HistoryMatcherTest {
     private fun row() = Cs3HistoryRow("a".repeat(64), "b".repeat(64), "series", "Phim thử",
         provider = "Fixture TV", season = 1, episode = 2, position_ms = 3000, duration_ms = 90000,
         last_watched = 12345)
+
+    @Test fun alternativeRequiresExactYearAndExplicitEpisode() = runTest {
+        val provider = Provider(id = "other", year = 2023)
+        val runtime = DesktopCs3Runtime(listOf(provider), StandardTestDispatcher(testScheduler))
+        val episode = CloudStreamEpisode("original-two", "Tập 2", 1, 2)
+        val original = CloudStreamLoadItem("original", "title", "Phim thử", CloudStreamTvType.TvSeries,
+            year = 2023, episodes = listOf(episode))
+        assertEquals("opaque-y", runtime.findCatalogAlternative(original, episode, "other")?.second?.data)
+        assertEquals(null, runtime.findCatalogAlternative(original.copy(year = 2022), episode, "other"))
+        assertEquals(null, runtime.findCatalogAlternative(original, episode.copy(numberInferred = true), "other"))
+    }
 
     @Test fun exactEpisodeUsesOpaquePayloadNotListPosition() = runTest {
         val runtime = DesktopCs3Runtime(listOf(Provider()), StandardTestDispatcher(testScheduler))
