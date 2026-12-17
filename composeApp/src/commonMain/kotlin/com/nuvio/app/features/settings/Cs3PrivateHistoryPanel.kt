@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.LocalContentColor
+import com.nuvio.app.core.ui.NuvioSurfaceCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
@@ -23,29 +26,45 @@ internal fun Cs3PrivateHistoryPanel(profileId: Int?, enabled: Boolean, upload: B
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Private CS3 history sync", style = MaterialTheme.typography.titleMedium)
-        Text("Use your own separate Supabase project with the CS3 history SQL migration. This does not change your Nuvio account or backend.")
-        Text("History syncs every minute while connected. Signing in again is required after restart or profile change. Only titles, safe artwork links, episode numbers and positions are shared; no playable plugin data.")
-        if (!sync.connected) {
-            OutlinedTextField(url, { url = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Private project HTTPS URL") }, singleLine = true, enabled = !busy)
-            OutlinedTextField(key, { key = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Public publishable key") }, singleLine = true, enabled = !busy)
-            OutlinedTextField(email, { email = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Private sync account email") }, singleLine = true, enabled = !busy)
-            OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Private sync account password") }, singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation())
-            Button(enabled = enabled && profileId != null && !busy && password.isNotBlank(), onClick = {
-                val id = profileId ?: return@Button
-                val enteredPassword = password
-                password = ""
-                busy = true
-                scope.launch {
-                    try { Cs3HistorySync.connect(url, key, email, enteredPassword, id, upload) }
-                    finally { busy = false }
+    val colors = MaterialTheme.colorScheme
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.onSurface,
+        unfocusedTextColor = colors.onSurface,
+        disabledTextColor = colors.onSurfaceVariant,
+        focusedLabelColor = colors.onSurface,
+        unfocusedLabelColor = colors.onSurfaceVariant,
+        disabledLabelColor = colors.onSurfaceVariant,
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = colors.onSurfaceVariant.copy(alpha = 0.65f),
+        cursorColor = colors.onSurface,
+    )
+    NuvioSurfaceCard {
+        CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Private CS3 history sync", color = colors.onSurface, style = MaterialTheme.typography.titleMedium)
+                Text("Connect your separate Supabase project. Your Nuvio account and backend stay unchanged.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Text("Syncs every minute while connected. Reconnect after restarting or switching profiles. No playback URLs are shared.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                if (!sync.connected) {
+                    OutlinedTextField(url, { url = it }, modifier = Modifier.fillMaxWidth(), colors = fieldColors, label = { Text("Private project HTTPS URL") }, singleLine = true, enabled = !busy)
+                    OutlinedTextField(key, { key = it }, modifier = Modifier.fillMaxWidth(), colors = fieldColors, label = { Text("Public publishable key") }, singleLine = true, enabled = !busy)
+                    OutlinedTextField(email, { email = it }, modifier = Modifier.fillMaxWidth(), colors = fieldColors, label = { Text("Private sync account email") }, singleLine = true, enabled = !busy)
+                    OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(), colors = fieldColors, label = { Text("Private sync account password") }, singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation())
+                    Button(enabled = enabled && profileId != null && !busy && password.isNotBlank(), onClick = {
+                        val id = profileId ?: return@Button
+                        val enteredPassword = password
+                        password = ""
+                        busy = true
+                        scope.launch {
+                            try { Cs3HistorySync.connect(url, key, email, enteredPassword, id, upload) }
+                            finally { busy = false }
+                        }
+                    }) { Text(if (busy) "Connecting…" else "Connect private sync") }
+                } else {
+                    Button(onClick = { scope.launch { Cs3HistorySync.disconnect() } }) { Text("Disconnect private sync") }
                 }
-            }) { Text(if (busy) "Connecting…" else "Connect private sync") }
-        } else {
-            Button(onClick = { scope.launch { Cs3HistorySync.disconnect() } }) { Text("Disconnect private sync") }
+                Text(sync.status, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
+                if (!upload) Text("Windows displays CS3 history from Android. Playback requires a compatible provider.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
         }
-        Text(sync.status)
-        if (!upload) Text("Windows displays CS3 history from Android. Playback requires a compatible provider and is not enabled by history sync.")
     }
 }
