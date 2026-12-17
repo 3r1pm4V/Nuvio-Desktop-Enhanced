@@ -90,7 +90,7 @@ internal class DesktopCs3Runtime(
         require(payload.isNotBlank())
         provider.loadLinks(payload).take(100).filter { source ->
             safeHttps(source.url) && source.subtitles.all { safeHttps(it.url) }
-        }.also { require(it.isNotEmpty()) }
+        }.also { if (it.isEmpty()) throw NoDirectCs3Source() }
     }
 
     private suspend fun <T> run(
@@ -104,6 +104,8 @@ internal class DesktopCs3Runtime(
                     withContext(dispatcher) { DesktopCs3Result.Success(operation(provider)) }
                 }
             } ?: DesktopCs3Result.Failure("Provider timed out.")
+        } catch (_: NoDirectCs3Source) {
+            DesktopCs3Result.Failure("No supported direct HTTPS playback source for this episode. Embed-only sources are not supported.")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -163,3 +165,5 @@ internal fun desktopCs3FixtureRuntime() = DesktopCs3Runtime(
         DesktopCs3NguonCProvider,
     )
 )
+
+private class NoDirectCs3Source : Exception()

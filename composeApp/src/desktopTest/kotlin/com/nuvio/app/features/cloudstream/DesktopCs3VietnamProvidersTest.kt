@@ -197,7 +197,8 @@ class DesktopCs3VietnamProvidersTest {
         assertEquals("https://stream.example.invalid/nc-ep1.m3u8", ep1Links.single().url)
 
         val ep2Links = runtime.resolve(detail, detail.episodes[1])
-        assertIs<DesktopCs3Result.Failure>(ep2Links)
+        val unsupported = assertIs<DesktopCs3Result.Failure>(ep2Links)
+        assertTrue(unsupported.message.contains("Embed-only"))
 
         val row = Cs3HistoryRow(
             episode_key = "c".repeat(64),

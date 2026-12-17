@@ -627,7 +627,9 @@ fun HomeScreen(
         mergeCs3HistoryItems(nativeContinueWatchingItems, privateCs3History.visibleRows(activeProfileId), localPlayable = false)
     }
     val safeCs3Click: (ContinueWatchingItem) -> Unit = { item ->
-        if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId)) {
+        if (isDesktop && Cs3HistoryIdentity.isDisplay(item.parentMetaId)) {
+            onContinueWatchingClick?.invoke(item)
+        } else if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId)) {
             NuvioToastController.show("CS3 source unavailable on this device. Your watch progress is preserved.")
         } else onContinueWatchingClick?.invoke(item)
     }

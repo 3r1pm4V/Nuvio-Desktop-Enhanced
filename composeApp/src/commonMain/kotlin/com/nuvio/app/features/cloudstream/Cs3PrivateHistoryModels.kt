@@ -62,7 +62,7 @@ internal data class Cs3HistoryRow(
         lastPositionMs = position_ms, durationMs = duration_ms,
         lastUpdatedEpochMs = last_watched, isCompleted = completed,
     ).toContinueWatchingItem().let { item ->
-        item.copy(subtitle = listOf(item.subtitle, provider.orEmpty(), "CS3 · source unavailable on this device")
+        item.copy(subtitle = listOf(item.subtitle, provider.orEmpty(), "CS3 · synced history")
             .filter { it.isNotBlank() }.joinToString(" · "))
     }
 

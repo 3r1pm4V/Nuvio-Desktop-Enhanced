@@ -123,6 +123,10 @@ import com.nuvio.app.features.library.LibraryMembershipLookup
 import com.nuvio.app.features.cloudstream.CloudStreamPlaybackSource
 import com.nuvio.app.features.cloudstream.Cs3OpenMedia
 import com.nuvio.app.features.cloudstream.Cs3PortedPlaybackRequest
+import com.nuvio.app.features.cloudstream.Cs3HistoryIdentity
+import com.nuvio.app.features.cloudstream.Cs3HistoryRow
+import com.nuvio.app.features.cloudstream.Cs3HistorySync
+import com.nuvio.app.features.cloudstream.Cs3HistoryPlaybackDialog
 import com.nuvio.app.features.cloudstream.LocalCs3OpenMediaPlayback
 import com.nuvio.app.features.cloudstream.LocalCs3PortedPlayback
 import com.nuvio.app.features.library.LocalLibraryMembershipLookup
@@ -740,6 +744,7 @@ internal fun MainAppContent(
     var resumePromptItem by remember { mutableStateOf<ContinueWatchingItem?>(null) }
     var lastExternalPlayerLaunch by remember { mutableStateOf<PlayerLaunch?>(null) }
     val activePlaybackProfileId = activeProfileIndex ?: ProfileRepository.activeProfileId
+    var pendingCs3History by remember(activePlaybackProfileId) { mutableStateOf<Triple<String, Cs3HistoryRow, Boolean>?>(null) }
     val launchExternalPlayer = rememberExternalPlayerLauncher { result ->
         // Back from the external player: nothing plays its Usenet session any more.
         UsenetPlayback.release(lastExternalPlayerLaunch?.sourceUrl)
@@ -1261,6 +1266,7 @@ internal fun MainAppContent(
                 videoId = request.contentId,
                 parentMetaId = request.contentId,
                 parentMetaType = request.contentType,
+                initialPositionMs = request.initialPositionMs?.coerceAtLeast(0L) ?: 0L,
             )
             val launchId = PlayerLaunchStore.put(launch)
             navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
@@ -1281,7 +1287,16 @@ internal fun MainAppContent(
 
         val openContinueWatching: (ContinueWatchingItem, Boolean, Boolean) -> Unit = { item, manualSelection, startFromBeginning ->
             resumePromptItem = null
-            if (Cs3OpenMedia.matches(item.parentMetaId, item.videoId)) {
+            if (isDesktop && Cs3HistoryIdentity.isDisplay(item.parentMetaId)) {
+                val state = Cs3HistorySync.state.value
+                val scope = state.scopeKey
+                val row = state.visibleRows(activePlaybackProfileId).singleOrNull {
+                    "cs3history:" + it.title_key == item.parentMetaId &&
+                        "cs3history:" + it.episode_key == item.videoId && !it.completed
+                }
+                if (scope != null && row != null) pendingCs3History = Triple(scope, row, startFromBeginning)
+                else NuvioToastController.show("Synced CS3 history unavailable. Your progress is preserved.")
+            } else if (Cs3OpenMedia.matches(item.parentMetaId, item.videoId)) {
                 openCs3OpenMedia(Cs3OpenMedia.source, startFromBeginning)
             } else if (item.isCloudLibraryContinueWatchingItem()) {
                 coroutineScope.launch {
@@ -1348,6 +1363,7 @@ internal fun MainAppContent(
 
         val onContinueWatchingClick: (ContinueWatchingItem) -> Unit = { item ->
             if (
+                !Cs3HistoryIdentity.isDisplay(item.parentMetaId) &&
                 !Cs3OpenMedia.matches(item.parentMetaId, item.videoId) &&
                 !item.isCloudLibraryContinueWatchingItem() &&
                 continueWatchingPreferencesUiState.clickAction.opensDetails(item)
@@ -1456,6 +1472,21 @@ internal fun MainAppContent(
                     LocalCs3OpenMediaPlayback provides ::openCs3OpenMedia,
                     LocalCs3PortedPlayback provides ::openCs3PortedMedia,
                 ) {
+                pendingCs3History?.let { (scope, row, startFromBeginning) ->
+                    Cs3HistoryPlaybackDialog(
+                        row = row,
+                        startFromBeginning = startFromBeginning,
+                        onDismiss = { pendingCs3History = null },
+                        onPlay = { request ->
+                            pendingCs3History = null
+                            if (Cs3HistorySync.activeScope(activePlaybackProfileId) == scope &&
+                                Cs3HistorySync.state.value.visibleRows(activePlaybackProfileId).any {
+                                    it.title_key == row.title_key && it.episode_key == row.episode_key && !it.completed
+                                }) openCs3PortedMedia(request)
+                            else NuvioToastController.show("CS3 history session changed; please reopen the title.")
+                        },
+                    )
+                }
                 val navigateBack = {
                     val routeAtRequest = navController.currentRoute
                     dispatchNavigationBack(

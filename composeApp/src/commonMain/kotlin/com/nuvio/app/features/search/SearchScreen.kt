@@ -71,6 +71,7 @@ import com.nuvio.app.features.home.components.HomeSkeletonRow
 import com.nuvio.app.core.ui.posterGridColumnCountForCatalogWidth
 import com.nuvio.app.features.home.components.posterGridColumnCountForWidth
 import com.nuvio.app.isDesktop
+import com.nuvio.app.features.cloudstream.Cs3ProviderSearchSection
 import com.nuvio.app.features.watched.WatchedRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -375,6 +376,11 @@ fun SearchScreen(
                 )
             } else {
                 val normalizedQuery = query.trim()
+                if (isDesktop && normalizedQuery.isNotBlank()) {
+                    item(key = "cs3_builtin_search") {
+                        Cs3ProviderSearchSection(normalizedQuery)
+                    }
+                }
                 val isWaitingForSearch = normalizedQuery.isNotBlank() && lastRequestedQuery != normalizedQuery
                 when {
                     isWaitingForSearch -> {

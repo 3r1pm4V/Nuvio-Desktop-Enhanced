@@ -63,6 +63,7 @@ internal data class Cs3PortedPlaybackRequest(
     val episodeTitle: String? = null,
     val posterUrl: String? = null,
     val source: CloudStreamPlaybackSource,
+    val initialPositionMs: Long? = null,
 )
 
 internal val LocalCs3PortedPlayback = staticCompositionLocalOf<
