@@ -1327,6 +1327,7 @@ kotlin {
                 implementation(libs.ksoup)
                 implementation(libs.sentry.jvm)
                 implementation(libs.jna)
+                implementation("net.java.dev.jna:jna-platform:${libs.versions.jna.get()}")
                 implementation(libs.dbus.java.core)
                 implementation(libs.dbus.java.transport.native.unixsocket)
                 implementation(files("libs/nuvio-engine-jvm-0.1.9.jar"))

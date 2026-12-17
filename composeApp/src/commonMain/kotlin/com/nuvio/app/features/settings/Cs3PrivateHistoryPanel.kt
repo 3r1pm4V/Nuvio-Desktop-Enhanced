@@ -36,11 +36,11 @@ internal fun Cs3PrivateHistoryPanel(profileId: Int?, enabled: Boolean, upload: B
     val scope = rememberCoroutineScope()
     val valid = Cs3HistoryConfigs.validate(url, key, email)
     val connected = sync.connected && configScope != null && sync.scopeKey == configScope
-    fun saveConfiguration(): Boolean {
+    suspend fun saveConfiguration(): Boolean {
         val id = configScope ?: return false
         val config = valid ?: return false
         if (profileId == null || Cs3HistorySync.activeScope(profileId) != id) return false
-        val success = Cs3HistoryConfigs.save(id, config)
+        val success = Cs3HistorySync.saveConfiguration(profileId, config)
         configStatus = if (success) "Configuration saved on this device." else "Could not save configuration on this device."
         return success
     }
@@ -61,24 +61,29 @@ internal fun Cs3PrivateHistoryPanel(profileId: Int?, enabled: Boolean, upload: B
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Private CS3 history sync", color = colors.onSurface, style = MaterialTheme.typography.titleMedium)
                 Text("Connect your separate Supabase project. Your Nuvio account and backend stay unchanged.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                Text("Syncs every minute while connected. URL, publishable key and email are saved locally; password is not stored. Reconnect after restarting or switching profiles.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Text("Syncs every minute while connected. Private sessions restore automatically on supported devices. Passwords are never saved.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 if (!connected) {
                     OutlinedTextField(url, { url = it }, modifier = Modifier.fillMaxWidth(), colors = fieldColors, label = { Text("Private project HTTPS URL") }, singleLine = true, enabled = !busy)
                     OutlinedTextField(key, { key = it }, modifier = Modifier.fillMaxWidth(), colors = fieldColors, label = { Text("Public publishable key") }, singleLine = true, enabled = !busy)
                     OutlinedTextField(email, { email = it }, modifier = Modifier.fillMaxWidth(), colors = fieldColors, label = { Text("Private sync account email") }, singleLine = true, enabled = !busy)
                     OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(), colors = fieldColors, label = { Text("Private sync account password") }, singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation())
-                    TextButton(enabled = configScope != null && valid != null && !busy, onClick = { saveConfiguration() }) { Text("Save configuration") }
+                    TextButton(enabled = configScope != null && valid != null && !busy, onClick = { scope.launch { saveConfiguration() } }) { Text("Save configuration") }
                     TextButton(enabled = configScope != null && !busy, onClick = {
-                        val id = configScope ?: return@TextButton
-                        if (Cs3HistoryConfigs.clear(id)) {
-                            url = ""; key = ""; email = ""; password = ""
-                            configStatus = "Saved configuration cleared."
-                        } else configStatus = "Could not clear saved configuration."
+                        val id = profileId ?: return@TextButton
+                        scope.launch {
+                            if (Cs3HistorySync.disconnect(id, forgetConfig = true)) {
+                                url = ""; key = ""; email = ""; password = ""
+                                configStatus = "Saved configuration cleared."
+                            } else configStatus = "Could not clear saved configuration."
+                        }
                     }) { Text("Forget saved configuration") }
+                    TextButton(enabled = configScope != null && !busy && saved != null, onClick = {
+                        val id = profileId ?: return@TextButton
+                        scope.launch { Cs3HistorySync.disconnect(id) }
+                    }) { Text("Disconnect saved session") }
                     Button(enabled = enabled && configScope != null && valid != null && !busy && password.isNotBlank(), onClick = {
                         val id = profileId ?: return@Button
                         val enteredConfig = valid ?: return@Button
-                        saveConfiguration()
                         val enteredPassword = password
                         password = ""
                         busy = true
@@ -88,10 +93,10 @@ internal fun Cs3PrivateHistoryPanel(profileId: Int?, enabled: Boolean, upload: B
                         }
                     }) { Text(if (busy) "Connecting…" else "Connect private sync") }
                 } else {
-                    Button(onClick = { scope.launch { Cs3HistorySync.disconnect() } }) { Text("Disconnect private sync") }
+                    Button(onClick = { val id = profileId ?: return@Button; scope.launch { Cs3HistorySync.disconnect(id) } }) { Text("Disconnect private sync") }
                 }
                 if (configStatus.isNotEmpty()) Text(configStatus, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                Text(if (sync.connected && !connected) "Reconnect for this profile." else sync.status, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
+                Text(if (sync.scopeKey != null && sync.scopeKey != configScope) "Not connected" else sync.status, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
                 if (!upload) Text("Windows displays CS3 history from Android. Playback requires a compatible provider.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }

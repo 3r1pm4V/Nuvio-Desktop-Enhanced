@@ -202,6 +202,18 @@ internal fun AppGate(
     }
 
     var gateScreen by rememberSaveable { mutableStateOf(AppGateScreen.Loading.name) }
+    val cs3ScopeProfile = if (gateScreen == AppGateScreen.Main.name && authState is AuthState.Authenticated)
+        profileState.activeProfile?.profileIndex else null
+    LaunchedEffect(ownsAppRuntime, (authState as? AuthState.Authenticated)?.userId, cs3ScopeProfile) {
+        if (!ownsAppRuntime) return@LaunchedEffect
+        com.nuvio.app.features.cloudstream.Cs3HistorySync.activate(cs3ScopeProfile, upload = false)
+        if (cs3ScopeProfile != null) {
+            while (true) {
+                kotlinx.coroutines.delay(30_000L)
+                com.nuvio.app.features.cloudstream.Cs3HistorySync.activate(cs3ScopeProfile, upload = false)
+            }
+        }
+    }
     var editingProfile by remember { mutableStateOf<NuvioProfile?>(null) }
     var startupUnlockProfileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var autoSkipProfileSelection by rememberSaveable { mutableStateOf(false) }

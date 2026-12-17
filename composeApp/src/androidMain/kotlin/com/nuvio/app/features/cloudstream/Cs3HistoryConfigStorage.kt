@@ -7,6 +7,7 @@ internal actual object Cs3HistoryConfigStorage {
     private var prefs: SharedPreferences? = null
 
     fun initialize(context: Context) {
+        Cs3HistorySecretStorage.initialize(context)
         prefs = context.applicationContext.getSharedPreferences("nuvio_cs3_history_config", Context.MODE_PRIVATE)
     }
 
