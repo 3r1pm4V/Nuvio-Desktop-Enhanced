@@ -155,4 +155,11 @@ internal object DesktopCs3FixtureProvider : DesktopCs3Provider {
     }
 }
 
-internal fun desktopCs3FixtureRuntime() = DesktopCs3Runtime(listOf(DesktopCs3FixtureProvider, DesktopCs3OpenMediaProvider))
+internal fun desktopCs3FixtureRuntime() = DesktopCs3Runtime(
+    listOf(
+        DesktopCs3FixtureProvider,
+        DesktopCs3OpenMediaProvider,
+        DesktopCs3KkPhimProvider,
+        DesktopCs3NguonCProvider,
+    )
+)

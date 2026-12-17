@@ -122,7 +122,9 @@ import com.nuvio.app.features.library.LibraryItem
 import com.nuvio.app.features.library.LibraryMembershipLookup
 import com.nuvio.app.features.cloudstream.CloudStreamPlaybackSource
 import com.nuvio.app.features.cloudstream.Cs3OpenMedia
+import com.nuvio.app.features.cloudstream.Cs3PortedPlaybackRequest
 import com.nuvio.app.features.cloudstream.LocalCs3OpenMediaPlayback
+import com.nuvio.app.features.cloudstream.LocalCs3PortedPlayback
 import com.nuvio.app.features.library.LocalLibraryMembershipLookup
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.LibrarySection
@@ -1242,6 +1244,28 @@ internal fun MainAppContent(
             navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
         }
 
+        fun openCs3PortedMedia(request: Cs3PortedPlaybackRequest) {
+            val launch = PlayerLaunch(
+                profileId = activePlaybackProfileId,
+                title = request.title,
+                sourceUrl = request.source.url,
+                sourceHeaders = request.source.headers,
+                poster = request.posterUrl,
+                seasonNumber = request.seasonNumber,
+                episodeNumber = request.episodeNumber,
+                episodeTitle = request.episodeTitle,
+                streamTitle = request.source.name,
+                providerName = request.providerId,
+                providerAddonId = request.providerId,
+                contentType = request.contentType,
+                videoId = request.contentId,
+                parentMetaId = request.contentId,
+                parentMetaType = request.contentType,
+            )
+            val launchId = PlayerLaunchStore.put(launch)
+            navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
+        }
+
         fun canPlayContinueWatching(item: ContinueWatchingItem): Boolean =
             Cs3OpenMedia.matches(item.parentMetaId, item.videoId) || item.isCloudLibraryContinueWatchingItem() || playbackAvailability.canPlay(
                 type = item.parentMetaType,
@@ -1430,6 +1454,7 @@ internal fun MainAppContent(
                     LocalVerticalBarPadding provides if (drawsUnderVerticalBar) verticalBarPadding else PaddingValues(),
                     LocalLibraryMembershipLookup provides libraryMembershipLookup,
                     LocalCs3OpenMediaPlayback provides ::openCs3OpenMedia,
+                    LocalCs3PortedPlayback provides ::openCs3PortedMedia,
                 ) {
                 val navigateBack = {
                     val routeAtRequest = navController.currentRoute

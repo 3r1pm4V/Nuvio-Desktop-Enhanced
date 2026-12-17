@@ -52,3 +52,19 @@ internal object Cs3OpenMedia {
 internal val LocalCs3OpenMediaPlayback = staticCompositionLocalOf<
     ((CloudStreamPlaybackSource, Boolean) -> Unit)?
 > { null }
+
+internal data class Cs3PortedPlaybackRequest(
+    val providerId: String,
+    val title: String,
+    val contentType: String,
+    val contentId: String,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val episodeTitle: String? = null,
+    val posterUrl: String? = null,
+    val source: CloudStreamPlaybackSource,
+)
+
+internal val LocalCs3PortedPlayback = staticCompositionLocalOf<
+    ((Cs3PortedPlaybackRequest) -> Unit)?
+> { null }

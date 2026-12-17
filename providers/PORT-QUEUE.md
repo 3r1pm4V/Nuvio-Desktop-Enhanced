@@ -2,10 +2,10 @@
 
 | Requested source | Technical lead | Review status |
 |---|---|---|
-| KKPhim | JSON catalog/detail API; title and explicit episode identity | pending verified source license and content authorization |
-| NguonC | JSON catalog/detail API; explicit season and episode identity | pending verified source license and content authorization |
-| PhimDinhCao | obtain exact Kotlin source and fixtures; do not infer episode order | pending verified source and rights |
-| SieuTamPhim | obtain exact Kotlin source and fixtures; preserve episode identity | pending verified source and rights |
+| KKPhim | JSON catalog/detail API (`phimapi.com`); direct HTTPS `link_m3u8` | ported to `KkPhimPortSource` (`kkphim`), offline tests added; pending CI compile/test and runtime verification |
+| NguonC | JSON catalog/detail API (`phim.nguonc.com`); direct HTTPS `m3u8` when present | ported to `NguonCPortSource` (`nguonc`), offline tests added; embed-only items fail closed (Cloudflare-gated `streamc.xyz`); pending CI compile/test |
+| PhimDinhCao | `1phim22.com` redirects to `phimlongtieng.link` (HTML unreachable/no public JSON API verified) | blocked: no reachable Kotlin source or verified API |
+| SieuTamPhim | `sieutamphim.fun` timed out; `Haovnlon/cloudstream-sieutamphim` contains `.cs3` binary only | blocked: no reachable Kotlin source or verified API |
 
 No unreviewed provider is registered. The original Sodium/Lunos provider source and license were not retrieved. Publicly reachable API/code is not evidence of rights to distribute or stream its media. Review upstream license, dependencies, authorized media samples, exact metadata and episode fixtures before adding a provider. Do not ship stream extraction/bypass logic for unauthorized media. Existing source registry remains review-only.
 

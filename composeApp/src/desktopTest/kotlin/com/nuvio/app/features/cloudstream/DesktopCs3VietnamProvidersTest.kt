@@ -1,0 +1,217 @@
+package com.nuvio.app.features.cloudstream
+
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+class DesktopCs3VietnamProvidersTest {
+    private val kkPhimSearchJson = """
+        {
+          "status": "success",
+          "data": {
+            "items": [
+              {
+                "name": "LEGO ONE PIECE",
+                "slug": "lego-one-piece",
+                "type": "hoathinh",
+                "poster_url": "uploads/movies/lego-poster.webp",
+                "year": 2026
+              }
+            ]
+          }
+        }
+    """.trimIndent()
+
+    private val kkPhimSeriesDetailJson = """
+        {
+          "movie": {
+            "name": "LEGO ONE PIECE",
+            "slug": "lego-one-piece",
+            "type": "hoathinh",
+            "content": "Demo series",
+            "poster_url": "https://phimimg.com/uploads/movies/lego-poster.webp",
+            "year": 2026,
+            "tmdb": { "season": 1 }
+          },
+          "episodes": [
+            {
+              "server_name": "Vietsub",
+              "server_data": [
+                { "name": "Tập 01", "slug": "tap-01", "link_m3u8": "https://cdn.example.invalid/ep1-vs.m3u8" },
+                { "name": "Tập 02", "slug": "tap-02", "link_m3u8": "https://cdn.example.invalid/ep2-vs.m3u8" }
+              ]
+            },
+            {
+              "server_name": "Lồng Tiếng",
+              "server_data": [
+                { "name": "Tập 01", "slug": "tap-01", "link_m3u8": "https://cdn.example.invalid/ep1-lt.m3u8" },
+                { "name": "Tập 02", "slug": "tap-02", "link_m3u8": "https://cdn.example.invalid/ep2-lt.m3u8" }
+              ]
+            }
+          ]
+        }
+    """.trimIndent()
+
+    private val kkPhimMovieDetailJson = """
+        {
+          "movie": {
+            "name": "Phim Lẻ Mẫu",
+            "slug": "phim-le-mau",
+            "type": "single",
+            "poster_url": "https://phimimg.com/poster.webp",
+            "year": 2025
+          },
+          "episodes": [
+            {
+              "server_name": "Vietsub",
+              "server_data": [
+                { "name": "Full", "slug": "full", "link_m3u8": "https://cdn.example.invalid/movie.m3u8" }
+              ]
+            }
+          ]
+        }
+    """.trimIndent()
+
+    private val nguonCSearchJson = """
+        {
+          "status": "success",
+          "items": [
+            {
+              "name": "Đảo Hải Tặc",
+              "slug": "dao-hai-tac",
+              "year": 2024,
+              "total_episodes": 2,
+              "current_episode": "Tập 2",
+              "poster_url": "https://phim.nguonc.com/poster.webp"
+            }
+          ]
+        }
+    """.trimIndent()
+
+    private val nguonCSeriesDetailJson = """
+        {
+          "movie": {
+            "name": "Đảo Hải Tặc",
+            "slug": "dao-hai-tac",
+            "year": 2024,
+            "total_episodes": 2,
+            "poster_url": "https://phim.nguonc.com/poster.webp",
+            "category": {
+              "1": { "list": [{ "name": "Phim bộ" }] }
+            },
+            "episodes": [
+              {
+                "server_name": "Vietsub #1",
+                "items": [
+                  { "name": "1", "slug": "tap-1", "m3u8": "https://stream.example.invalid/nc-ep1.m3u8", "embed": "https://embed.example.invalid/1" },
+                  { "name": "2", "slug": "tap-2", "embed": "https://embed.example.invalid/2" }
+                ]
+              }
+            ]
+          }
+        }
+    """.trimIndent()
+
+    @Test
+    fun kkPhimSearchLoadResolveAndHistoryMatch() = runTest {
+        val port = KkPhimPortSource { url ->
+            when {
+                url.contains("/v1/api/tim-kiem") -> kkPhimSearchJson
+                url.endsWith("/phim/lego-one-piece") -> kkPhimSeriesDetailJson
+                else -> error("Unexpected URL: $url")
+            }
+        }
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(port)), StandardTestDispatcher(testScheduler))
+
+        val search = assertIs<DesktopCs3Result.Success<List<CloudStreamSearchItem>>>(
+            runtime.search("kkphim", "lego")
+        ).value
+        assertEquals(1, search.size)
+        assertEquals("https://phimimg.com/uploads/movies/lego-poster.webp", search.single().posterUrl)
+
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(runtime.load(search.single())).value
+        assertEquals(2, detail.episodes.size)
+        assertEquals(listOf(1, 2), detail.episodes.map { it.episode })
+
+        val ep2Links = assertIs<DesktopCs3Result.Success<List<CloudStreamPlaybackSource>>>(
+            runtime.resolve(detail, detail.episodes[1])
+        ).value
+        assertEquals(
+            listOf("https://cdn.example.invalid/ep2-vs.m3u8", "https://cdn.example.invalid/ep2-lt.m3u8"),
+            ep2Links.map { it.url },
+        )
+
+        val row = Cs3HistoryRow(
+            item_key = "a".repeat(64),
+            title_key = "b".repeat(64),
+            content_type = "series",
+            title = "LEGO ONE PIECE",
+            provider = "KKPhim",
+            season = 1,
+            episode = 2,
+            position_ms = 60_000,
+            duration_ms = 1_200_000,
+            last_watched = 12345,
+        )
+        val matched = assertIs<DesktopHistoryMatch.Candidate>(runtime.findHistoryCandidate(row))
+        assertEquals(2, matched.episode?.episode)
+    }
+
+    @Test
+    fun kkPhimSingleMovieResolvesDirectly() = runTest {
+        val port = KkPhimPortSource { url ->
+            if (url.endsWith("/phim/phim-le-mau")) kkPhimMovieDetailJson else error("Unexpected URL: $url")
+        }
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(port)), StandardTestDispatcher(testScheduler))
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(
+            runtime.load(CloudStreamSearchItem("kkphim", "phim-le-mau", "Phim Lẻ Mẫu", CloudStreamTvType.Movie))
+        ).value
+        assertTrue(detail.episodes.isEmpty())
+        val links = assertIs<DesktopCs3Result.Success<List<CloudStreamPlaybackSource>>>(runtime.resolve(detail)).value
+        assertEquals("https://cdn.example.invalid/movie.m3u8", links.single().url)
+    }
+
+    @Test
+    fun nguonCResolvesDirectM3u8AndRejectsEmbedOnly() = runTest {
+        val port = NguonCPortSource { url ->
+            when {
+                url.contains("/api/films/search") -> nguonCSearchJson
+                url.endsWith("/api/film/dao-hai-tac") -> nguonCSeriesDetailJson
+                else -> error("Unexpected URL: $url")
+            }
+        }
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(port)), StandardTestDispatcher(testScheduler))
+
+        val search = assertIs<DesktopCs3Result.Success<List<CloudStreamSearchItem>>>(
+            runtime.search("nguonc", "dao hai tac")
+        ).value
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(runtime.load(search.single())).value
+        assertEquals(2, detail.episodes.size)
+
+        val ep1Links = assertIs<DesktopCs3Result.Success<List<CloudStreamPlaybackSource>>>(
+            runtime.resolve(detail, detail.episodes[0])
+        ).value
+        assertEquals("https://stream.example.invalid/nc-ep1.m3u8", ep1Links.single().url)
+
+        val ep2Links = runtime.resolve(detail, detail.episodes[1])
+        assertIs<DesktopCs3Result.Failure>(ep2Links)
+
+        val row = Cs3HistoryRow(
+            item_key = "c".repeat(64),
+            title_key = "d".repeat(64),
+            content_type = "series",
+            title = "Đảo Hải Tặc",
+            provider = "Nguồn C",
+            season = 1,
+            episode = 1,
+            position_ms = 45_000,
+            duration_ms = 1_400_000,
+            last_watched = 12345,
+        )
+        val matched = assertIs<DesktopHistoryMatch.Candidate>(runtime.findHistoryCandidate(row))
+        assertEquals(1, matched.episode?.episode)
+    }
+}
