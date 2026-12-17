@@ -76,14 +76,17 @@ internal actual fun Cs3ProviderSearchSection(query: String) {
     val play = LocalCs3PortedPlayback.current
     val active = LocalScreenActive.current
     var enabled by remember { mutableStateOf(providerNames.keys.filter { DesktopProviderPreferences.enabled(it) }.toSet()) }
-    var results by remember(query, enabled) { mutableStateOf(emptyList<CloudStreamSearchItem>()) }
-    var status by remember(query, enabled) { mutableStateOf("") }
-    var selected by remember { mutableStateOf<CloudStreamSearchItem?>(null) }
-    LaunchedEffect(query, enabled, active) {
+    var retry by remember(query, enabled) { mutableStateOf(0) }
+    var results by remember(query, enabled, retry) { mutableStateOf(emptyList<CloudStreamSearchItem>()) }
+    var status by remember(query, enabled, retry) { mutableStateOf("") }
+    var selected by remember(query, enabled) { mutableStateOf<CloudStreamSearchItem?>(null) }
+    var searching by remember(query, enabled, retry) { mutableStateOf(false) }
+    LaunchedEffect(query, enabled, active, retry) {
         if (!active || query.isBlank() || enabled.isEmpty()) return@LaunchedEffect
+        searching = true
         status = "Searching CS3 providers…"
         delay(350)
-        val response = enabled.map { id -> async { id to runtime.search(id, query) } }.awaitAll()
+        val response = enabled.map { id -> async { id to runtime.search(id, query, refresh = retry > 0) } }.awaitAll()
         results = response.flatMap { (_, result) ->
             when (result) {
                 is DesktopCs3Result.Success -> result.value.take(12)
@@ -94,6 +97,7 @@ internal actual fun Cs3ProviderSearchSection(query: String) {
             (result as? DesktopCs3Result.Failure)?.let { providerName(id) + ": " + it.message }
         }
         status = listOf("${results.size} results", failures.joinToString(" · ")).filter { it.isNotBlank() }.joinToString(" · ")
+        searching = false
     }
     val colors = MaterialTheme.nuvio.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,6 +115,9 @@ internal actual fun Cs3ProviderSearchSection(query: String) {
         }
         if (enabled.isEmpty()) Text("Enable a provider to search.", color = colors.textSecondary)
         else if (status.isNotBlank()) Text(status, color = colors.textSecondary)
+        if (active && query.isNotBlank() && enabled.isNotEmpty() && !searching) {
+            TextButton(onClick = { retry++ }) { Text("Search again", color = colors.textPrimary) }
+        }
         if (results.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(results) { item ->
@@ -190,12 +197,15 @@ internal actual fun Cs3HistoryPlaybackDialog(
     onPlay: (Cs3PortedPlaybackRequest) -> Unit,
 ) {
     val runtime = remember { sharedDesktopCs3Runtime }
-    var matched by remember(row) { mutableStateOf<DesktopHistoryMatch?>(null) }
-    LaunchedEffect(row) { matched = runtime.findHistoryCandidate(row) }
+    val colors = MaterialTheme.nuvio.colors
+    var retry by remember(row) { mutableStateOf(0) }
+    var matched by remember(row, retry) { mutableStateOf<DesktopHistoryMatch?>(null) }
+    LaunchedEffect(row, retry) { matched = runtime.findHistoryCandidate(row, refresh = retry > 0) }
     when (val candidate = matched) {
         is DesktopHistoryMatch.Candidate -> {
             if (!DesktopProviderPreferences.enabled(candidate.detail.providerId)) {
                 AlertDialog(onDismissRequest = onDismiss, title = { Text(row.title) },
+                    containerColor = colors.surfaceDialog, titleContentColor = colors.textPrimary, textContentColor = colors.textPrimary,
                     text = { Text("This provider is disabled. Enable it in Search.") },
                     confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } })
             } else {
@@ -206,12 +216,14 @@ internal actual fun Cs3HistoryPlaybackDialog(
         }
         else -> AlertDialog(
             onDismissRequest = onDismiss, title = { Text(row.title) },
+            containerColor = colors.surfaceDialog, titleContentColor = colors.textPrimary, textContentColor = colors.textPrimary,
             text = {
                 if (candidate == null) CircularProgressIndicator()
                 else Text((candidate as DesktopHistoryMatch.Unavailable).reason +
                     " Your Android watch progress is preserved. Search manually if necessary.")
             },
-            confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+            dismissButton = { if (candidate != null) TextButton(onClick = { retry++ }) { Text("Retry", color = colors.textPrimary) } },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = colors.textPrimary) } },
         )
     }
 }

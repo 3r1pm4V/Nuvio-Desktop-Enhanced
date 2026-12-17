@@ -20,13 +20,13 @@ internal sealed interface DesktopHistoryMatch {
     data class Unavailable(val reason: String) : DesktopHistoryMatch
 }
 
-internal suspend fun DesktopCs3Runtime.findHistoryCandidate(row: Cs3HistoryRow): DesktopHistoryMatch {
+internal suspend fun DesktopCs3Runtime.findHistoryCandidate(row: Cs3HistoryRow, refresh: Boolean = false): DesktopHistoryMatch {
     if (!row.valid() || row.completed) return DesktopHistoryMatch.Unavailable("History entry is invalid or completed.")
     val label = row.provider ?: return DesktopHistoryMatch.Unavailable("No provider identity in this history entry.")
     val providerId = historyProviderIds(label).singleOrNull()
         ?: return DesktopHistoryMatch.Unavailable("No uniquely approved provider for this history source.")
     if (row.title.length > 200) return DesktopHistoryMatch.Unavailable("Title requires manual search.")
-    val results = when (val search = search(providerId, row.title)) {
+    val results = when (val search = search(providerId, row.title, refresh = refresh)) {
         is DesktopCs3Result.Success -> search.value
         is DesktopCs3Result.Failure -> return DesktopHistoryMatch.Unavailable(search.message)
     }

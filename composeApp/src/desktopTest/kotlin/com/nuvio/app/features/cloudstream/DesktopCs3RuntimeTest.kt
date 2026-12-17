@@ -30,6 +30,28 @@ class DesktopCs3RuntimeTest {
     }
 
     @Test
+    fun explicitSearchRetryBypassesCatalogCache() = runTest {
+        var requests = 0
+        val provider = object : DesktopCs3Provider {
+            override val id = "test"
+            override suspend fun search(query: String): List<CloudStreamSearchItem> {
+                requests++
+                return listOf(CloudStreamSearchItem(id, "item-$requests", "Movie", CloudStreamTvType.Movie))
+            }
+            override suspend fun load(data: String): CloudStreamLoadItem = error("unused")
+            override suspend fun loadLinks(data: String): List<CloudStreamPlaybackSource> = error("unused")
+        }
+        val runtime = DesktopCs3Runtime(listOf(provider), StandardTestDispatcher(testScheduler))
+        val first = runtime.search("test", "Movie")
+        assertEquals(first, runtime.search("test", "Movie"))
+        assertEquals(1, requests)
+        val refreshed = assertIs<DesktopCs3Result.Success<List<CloudStreamSearchItem>>>(runtime.search("test", "Movie", refresh = true))
+        assertEquals("item-2", refreshed.value.single().data)
+        assertEquals(refreshed, runtime.search("test", "Movie"))
+        assertEquals(2, requests)
+    }
+
+    @Test
     fun preservesEpisodePayloadAcrossSorting() = runTest {
         val runtime = DesktopCs3Runtime(listOf(DesktopCs3FixtureProvider), StandardTestDispatcher(testScheduler))
         val search = assertIs<DesktopCs3Result.Success<List<CloudStreamSearchItem>>>(

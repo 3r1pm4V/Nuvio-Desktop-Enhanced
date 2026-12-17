@@ -104,6 +104,35 @@ private fun publicArtwork(value: String?): String? = value?.takeIf {
         !it.contains("signature", ignoreCase = true)
 }
 
+// Device-local legacy hashes may differ for the same episode. Corroborate
+// with provider, title, type, explicit episode and exact public artwork.
+// No cross-provider guesses, storage changes or deletion.
+private data class Cs3DisplayKey(
+    val provider: String, val title: String, val type: String,
+    val season: Int?, val episode: Int?, val poster: String,
+)
+private fun Cs3HistoryRow.displayKey(): Cs3DisplayKey? {
+    val label = provider?.takeIf { it.isNotBlank() } ?: return null
+    val artwork = poster ?: return null
+    if (content_type == "series" && (season == null || episode == null)) return null
+    if (content_type == "movie" && (season != null || episode != null)) return null
+    fun normalize(value: String) = value.trim().replace(Regex("\\s+"), " ").lowercase()
+    return Cs3DisplayKey(normalize(label), normalize(title), content_type, season, episode, artwork)
+}
+
+internal fun newestCs3DisplayRows(rows: Collection<Cs3HistoryRow>): List<Cs3HistoryRow> {
+    val grouped = rows.filter { it.valid() }.groupBy { it.title_key }.values.map { group ->
+        group.maxWith(compareBy<Cs3HistoryRow> { it.last_watched }.thenBy { it.episode_key })
+    }
+    val corroborated = grouped.filter { it.displayKey() != null }.groupBy { it.displayKey() }
+        .values.map { group ->
+            group.maxWith(compareBy<Cs3HistoryRow> { it.last_watched }
+                .thenBy { it.completed }.thenBy { it.title_key }.thenBy { it.episode_key })
+        }
+    return (grouped.filter { it.displayKey() == null } + corroborated)
+        .sortedByDescending { it.last_watched }
+}
+
 /** Merge display-only remote history at the Home UI boundary. Never mutate native progress or routes. */
 internal fun mergeCs3HistoryItems(
     current: List<ContinueWatchingItem>,
@@ -114,14 +143,16 @@ internal fun mergeCs3HistoryItems(
         group.maxWith(compareBy<Cs3HistoryRow> { it.last_watched }.thenBy { it.episode_key })
     }
     if (latest.isEmpty()) return current
+    val displayRows = if (localPlayable) latest.values.toList() else newestCs3DisplayRows(latest.values)
+    val visibleKeys = displayRows.mapTo(mutableSetOf()) { it.title_key }
     val represented = mutableSetOf<String>()
     val result = current.mapNotNull { item ->
         val key = Cs3HistoryIdentity.titleKey(item.parentMetaId) ?: return@mapNotNull item
         val row = latest[key] ?: return@mapNotNull item
         val first = represented.add(key)
-        if (localPlayable) item else if (!first || row.completed) null else row.displayItem()
+        if (localPlayable) item else if (!first || row.completed || key !in visibleKeys) null else row.displayItem()
     }
-    val extra = latest.values.filter { it.title_key !in represented && !it.completed }
+    val extra = displayRows.filter { it.title_key !in represented && !it.completed }
         .sortedByDescending { it.last_watched }.map { it.displayItem() }
     return extra + result
 }

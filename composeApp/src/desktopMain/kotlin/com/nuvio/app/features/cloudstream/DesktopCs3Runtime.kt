@@ -54,11 +54,12 @@ internal class DesktopCs3Runtime(
         }.map { it.id }
     }
 
-    suspend fun search(providerId: String, query: String): DesktopCs3Result<List<CloudStreamSearchItem>> {
+    suspend fun search(providerId: String, query: String, refresh: Boolean = false): DesktopCs3Result<List<CloudStreamSearchItem>> {
         val term = query.trim()
         if (term.isEmpty() || term.length > 200) return DesktopCs3Result.Failure("Invalid search query.")
         val key = providerId to term
-        searchCache.get(key)?.let { return DesktopCs3Result.Success(it) }
+        if (refresh) searchCache.invalidate(key)
+        else searchCache.get(key)?.let { return DesktopCs3Result.Success(it) }
         val result = run(providerId) { provider ->
             provider.search(term).take(100).also { items ->
                 require(items.all { it.providerId == provider.id && it.data.isNotBlank() })
@@ -191,6 +192,7 @@ internal class DesktopCs3SearchCache(
             null
         } else entry.items
     }
+    suspend fun invalidate(key: Pair<String, String>) = mutex.withLock { entries.remove(key); Unit }
     suspend fun put(key: Pair<String, String>, items: List<CloudStreamSearchItem>) = mutex.withLock {
         entries[key] = Entry(items.toList(), clock())
         while (entries.size > maxEntries) entries.remove(entries.keys.first())

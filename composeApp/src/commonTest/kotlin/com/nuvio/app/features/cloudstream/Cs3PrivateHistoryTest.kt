@@ -46,6 +46,19 @@ class Cs3PrivateHistoryTest {
         assertTrue(mergeCs3HistoryItems(emptyList(), listOf(row, finished), false).isEmpty())
         assertEquals(1, mergeCs3HistoryItems(emptyList(), listOf(row, row), false).size)
     }
+    @Test fun duplicateLegacyCardsKeepNewestWithoutChangingHistory() {
+        val first = assertNotNull(Cs3HistoryRow.from(entry()))
+        val second = first.copy(title_key = "c".repeat(64), episode_key = "d".repeat(64),
+            last_watched = 2000, position_ms = 5000)
+        val projected = mergeCs3HistoryItems(listOf(entry().toContinueWatchingItem()), listOf(first, second), false)
+        assertEquals(1, projected.size)
+        assertEquals(5000L, projected.single().resumePositionMs)
+        assertEquals(1000L, first.position_ms)
+        assertEquals(2, mergeCs3HistoryItems(emptyList(), listOf(first, second.copy(provider = "Other")), false).size)
+        assertEquals(2, mergeCs3HistoryItems(emptyList(), listOf(first, second.copy(poster = null)), false).size)
+        assertEquals(2, mergeCs3HistoryItems(emptyList(), listOf(first, second.copy(episode = 4)), false).size)
+        assertTrue(mergeCs3HistoryItems(emptyList(), listOf(first, second.copy(completed = true)), false).isEmpty())
+    }
     @Test fun scopeSeparatesAccountsAndProfiles() {
         assertNotEquals(Cs3HistoryIdentity.scope("a", 1), Cs3HistoryIdentity.scope("a", 2))
         assertNotEquals(Cs3HistoryIdentity.scope("a", 1), Cs3HistoryIdentity.scope("b", 1))
