@@ -145,7 +145,7 @@ class DesktopCs3VietnamProvidersTest {
         )
 
         val row = Cs3HistoryRow(
-            item_key = "a".repeat(64),
+            episode_key = "a".repeat(64),
             title_key = "b".repeat(64),
             content_type = "series",
             title = "LEGO ONE PIECE",
@@ -200,7 +200,7 @@ class DesktopCs3VietnamProvidersTest {
         assertIs<DesktopCs3Result.Failure>(ep2Links)
 
         val row = Cs3HistoryRow(
-            item_key = "c".repeat(64),
+            episode_key = "c".repeat(64),
             title_key = "d".repeat(64),
             content_type = "series",
             title = "Đảo Hải Tặc",
