@@ -1,6 +1,13 @@
 package com.nuvio.app.features.cloudstream
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,8 +31,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.LocalScreenActive
+import com.nuvio.app.core.ui.NuvioAsyncImage
+import com.nuvio.app.core.ui.NuvioPrimaryButton
+import com.nuvio.app.core.ui.nuvio
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -80,8 +95,9 @@ internal actual fun Cs3ProviderSearchSection(query: String) {
         }
         status = listOf("${results.size} results", failures.joinToString(" · ")).filter { it.isNotBlank() }.joinToString(" · ")
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("CS3 providers", style = MaterialTheme.typography.titleMedium)
+    val colors = MaterialTheme.nuvio.colors
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("CS3 providers", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         Row {
             providerNames.forEach { (id, label) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -89,15 +105,17 @@ internal actual fun Cs3ProviderSearchSection(query: String) {
                         DesktopProviderPreferences.set(id, checked)
                         enabled = if (checked) enabled + id else enabled - id
                     })
-                    Text(label, color = MaterialTheme.colorScheme.onSurface)
+                    Text(label, color = colors.textPrimary)
                 }
             }
         }
-        if (enabled.isEmpty()) Text("Enable a provider to search.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        results.forEach { item ->
-            TextButton(onClick = { selected = item }, modifier = Modifier.fillMaxWidth()) {
-                Text(listOfNotNull(item.name, item.year?.toString(), providerName(item.providerId)).joinToString(" · "))
+        if (enabled.isEmpty()) Text("Enable a provider to search.", color = colors.textSecondary)
+        else if (status.isNotBlank()) Text(status, color = colors.textSecondary)
+        if (results.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(results) { item ->
+                    ProviderSearchCard(item, enabled = play != null, onClick = { selected = item })
+                }
             }
         }
     }
@@ -106,6 +124,38 @@ internal actual fun Cs3ProviderSearchSection(query: String) {
             selected = null
             play(request)
         })
+    }
+}
+
+@Composable
+private fun ProviderSearchCard(item: CloudStreamSearchItem, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.nuvio.colors
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        Modifier.width(152.dp).clip(shape).clickable(enabled = enabled, onClick = onClick).padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape).background(colors.surfaceCard),
+            contentAlignment = Alignment.Center,
+        ) {
+            val placeholder = ColorPainter(colors.surfaceElevated)
+            if (!item.posterUrl.isNullOrBlank()) {
+                NuvioAsyncImage(
+                    model = item.posterUrl, contentDescription = item.name,
+                    modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+                    placeholder = placeholder, error = placeholder,
+                )
+            } else {
+                Text(item.name, modifier = Modifier.padding(8.dp), color = colors.textSecondary,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text(item.name, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(listOfNotNull(providerName(item.providerId), item.year?.toString()).joinToString(" · "),
+            color = colors.textSecondary, style = MaterialTheme.typography.bodySmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -163,8 +213,25 @@ internal actual fun Cs3HistoryPlaybackDialog(
     }
 }
 
+internal sealed interface DesktopCs3PlaybackStep {
+    data object ChooseEpisode : DesktopCs3PlaybackStep
+    data class Resolving(val episode: CloudStreamEpisode?) : DesktopCs3PlaybackStep
+    data class Ready(val episode: CloudStreamEpisode?, val sources: List<CloudStreamPlaybackSource>) : DesktopCs3PlaybackStep
+    data class Failed(val episode: CloudStreamEpisode?, val message: String) : DesktopCs3PlaybackStep
+}
+
+internal fun resolvedPlaybackStep(
+    episode: CloudStreamEpisode?,
+    result: DesktopCs3Result<List<CloudStreamPlaybackSource>>,
+): DesktopCs3PlaybackStep = when (result) {
+    is DesktopCs3Result.Success -> if (result.value.isNotEmpty()) {
+        DesktopCs3PlaybackStep.Ready(episode, result.value)
+    } else DesktopCs3PlaybackStep.Failed(episode, "No supported playback source.")
+    is DesktopCs3Result.Failure -> DesktopCs3PlaybackStep.Failed(episode, result.message)
+}
+
 @Composable
-private fun ProviderResolveDialog(
+internal fun ProviderResolveDialog(
     runtime: DesktopCs3Runtime,
     detail: CloudStreamLoadItem,
     matchedEpisode: CloudStreamEpisode?,
@@ -173,65 +240,97 @@ private fun ProviderResolveDialog(
     onPlay: (Cs3PortedPlaybackRequest) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var busy by remember(detail) { mutableStateOf(false) }
-    var message by remember(detail) { mutableStateOf("") }
-    var resolvedEpisode by remember(detail) { mutableStateOf<CloudStreamEpisode?>(null) }
-    var sources by remember(detail) { mutableStateOf(emptyList<CloudStreamPlaybackSource>()) }
+    val colors = MaterialTheme.nuvio.colors
+    var step by remember(detail, matchedEpisode) {
+        mutableStateOf<DesktopCs3PlaybackStep>(DesktopCs3PlaybackStep.ChooseEpisode)
+    }
     var resume by remember(detail, historyPositionMs) { mutableStateOf(historyPositionMs ?: 0L) }
     fun resolve(episode: CloudStreamEpisode?) {
-        if (busy) return
-        busy = true
-        message = ""
-        sources = emptyList()
-        resolvedEpisode = episode
+        if (step is DesktopCs3PlaybackStep.Resolving) return
+        step = DesktopCs3PlaybackStep.Resolving(episode)
         scope.launch {
-            try {
-                when (val result = runtime.resolve(detail, episode)) {
-                    is DesktopCs3Result.Success -> sources = result.value
-                    is DesktopCs3Result.Failure -> message = result.message
-                }
-            } finally { busy = false }
+            step = resolvedPlaybackStep(episode, runtime.resolve(detail, episode))
         }
     }
+    val current = step
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.surfaceDialog,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textPrimary,
         title = { Text(detail.name) },
         text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                item {
-                    Text(listOfNotNull(providerName(detail.providerId), detail.year?.toString(),
-                        detail.type.nuvioType).joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (historyPositionMs != null) {
-                    item {
-                        Text("From Android history. Confirm the title and episode before playing.")
-                        Text("Saved position: ${historyPositionMs / 60_000} min " +
-                            "${(historyPositionMs / 1000) % 60} sec")
-                        matchedEpisode?.let { Text(it.name) }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = resume == 0L, onCheckedChange = { resume = if (it) 0L else historyPositionMs })
-                            Text("Start from beginning")
-                        }
-                        TextButton(enabled = !busy, onClick = { resolve(matchedEpisode) }) {
-                            Text("Confirm title & find source")
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(listOfNotNull(providerName(detail.providerId), detail.year?.toString(),
+                    detail.type.nuvioType, detail.episodes.size.takeIf { it > 0 }?.let { "$it episodes" })
+                    .joinToString(" · "), color = colors.textSecondary)
+                // The episode list and the source list are mutually exclusive. Reset scroll
+                // when changing steps, so a long series can never hide the resolved sources.
+                key(current is DesktopCs3PlaybackStep.ChooseEpisode) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 390.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        when (current) {
+                            DesktopCs3PlaybackStep.ChooseEpisode -> {
+                                if (historyPositionMs != null) {
+                                    item {
+                                        Text("From Android history. Confirm the title and episode before playing.")
+                                        Text("Saved position: ${historyPositionMs / 60_000} min ${(historyPositionMs / 1000) % 60} sec")
+                                        matchedEpisode?.let { Text(it.name) }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(checked = resume == 0L, onCheckedChange = {
+                                                resume = if (it) 0L else historyPositionMs
+                                            })
+                                            Text("Start from beginning")
+                                        }
+                                        NuvioPrimaryButton(text = "Confirm title & find source", onClick = { resolve(matchedEpisode) })
+                                    }
+                                } else if (detail.episodes.isEmpty()) {
+                                    item { NuvioPrimaryButton(text = "Find playback source", onClick = { resolve(null) }) }
+                                } else {
+                                    item { Text("Choose episode", color = colors.textPrimary, style = MaterialTheme.typography.titleSmall) }
+                                    items(detail.episodes) { episode ->
+                                        TextButton(onClick = { resolve(episode) }, modifier = Modifier.fillMaxWidth()) {
+                                            Text(episode.name, color = colors.textPrimary)
+                                        }
+                                    }
+                                }
+                            }
+                            is DesktopCs3PlaybackStep.Resolving -> item {
+                                Text(current.episode?.name ?: "Movie", style = MaterialTheme.typography.titleMedium)
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    CircularProgressIndicator()
+                                    Text("Finding playback sources…", color = colors.textSecondary)
+                                }
+                            }
+                            is DesktopCs3PlaybackStep.Ready -> {
+                                item {
+                                    Text(current.episode?.name ?: "Movie", style = MaterialTheme.typography.titleMedium)
+                                    Text("Choose playback source · ${current.sources.size}", color = colors.textSecondary)
+                                }
+                                items(current.sources) { source ->
+                                    NuvioPrimaryButton(text = "Play · " + source.name, onClick = {
+                                        onPlay(playbackRequest(detail, current.episode, source, historyPositionMs?.let { resume }))
+                                    })
+                                }
+                            }
+                            is DesktopCs3PlaybackStep.Failed -> item {
+                                Text(current.episode?.name ?: "Movie", style = MaterialTheme.typography.titleMedium)
+                                Text(current.message, color = colors.textPrimary)
+                                NuvioPrimaryButton(text = "Retry", onClick = { resolve(current.episode) })
+                            }
                         }
                     }
-                } else if (detail.episodes.isEmpty()) {
-                    item { TextButton(enabled = !busy, onClick = { resolve(null) }) { Text("Find playback source") } }
-                } else {
-                    items(detail.episodes) { episode ->
-                        TextButton(enabled = !busy, onClick = { resolve(episode) }) { Text(episode.name) }
-                    }
-                }
-                if (busy) item { CircularProgressIndicator() }
-                if (message.isNotBlank()) item { Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(sources) { source ->
-                    TextButton(enabled = !busy, onClick = {
-                        onPlay(playbackRequest(detail, resolvedEpisode, source, historyPositionMs?.let { resume }))
-                    }) { Text("Play · " + source.name) }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = {
+            if (current !is DesktopCs3PlaybackStep.ChooseEpisode && current !is DesktopCs3PlaybackStep.Resolving) {
+                TextButton(onClick = { step = DesktopCs3PlaybackStep.ChooseEpisode }) {
+                    Text(if (historyPositionMs != null) "Back" else "Choose another episode", color = colors.textPrimary)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = colors.textPrimary) } },
     )
 }

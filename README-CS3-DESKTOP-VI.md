@@ -37,3 +37,7 @@ Chưa tích hợp tìm kiếm/phát provider CS3 bên ngoài catalog/lab. Cần 
 ## v0.8.7 — Player handoff diagnostic
 - User confirmed v0.8.5 Big Buck Bunny opens and plays, while a ported source Play button leaves Settings visible. Root cause not yet reproduced.
 - Queue ported playback in the root composition, prevent duplicate launches, and show explicit missing-launch/navigation messages and a player-entered toast. Unit test checks the request-to-launch mapping using a synthetic source. No source extraction or authentication changes; test with authorized media on Windows after CI.
+
+
+## v0.8.8 — CS3 search and episode/source picker
+- 0.8.7 user reported search result text hard to see, selecting episode 23 seemed unresponsive. Code appended sources and errors below all episodes in the same scrolling list. New separate episode/source states reset scroll and show loading/error/retry, selected episode and source buttons immediately; poster cards with provider/year and explicit theme colors. Settings diagnostic uses same picker. Open-media handoff diagnostic uses the licensed Big Buck Bunny source via ported callback, distinct from existing open-media path. No provider extraction changes; actual playback is not verified.

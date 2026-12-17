@@ -18,14 +18,13 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioSurfaceCard
-import com.nuvio.app.features.cloudstream.CloudStreamEpisode
 import com.nuvio.app.features.cloudstream.CloudStreamLoadItem
-import com.nuvio.app.features.cloudstream.CloudStreamPlaybackSource
 import com.nuvio.app.features.cloudstream.CloudStreamSearchItem
 import com.nuvio.app.features.cloudstream.Cs3OpenMedia
 import com.nuvio.app.features.cloudstream.Cs3PortedPlaybackRequest
 import com.nuvio.app.features.cloudstream.LocalCs3OpenMediaPlayback
 import com.nuvio.app.features.cloudstream.LocalCs3PortedPlayback
+import com.nuvio.app.features.cloudstream.ProviderResolveDialog
 import com.nuvio.app.features.cloudstream.DesktopCs3Result
 import com.nuvio.app.features.cloudstream.desktopCs3FixtureRuntime
 import com.nuvio.app.features.cloudstream.Cs3HistorySync
@@ -48,8 +47,6 @@ internal fun DesktopCs3RuntimeLab() {
     var query by remember { mutableStateOf("Big Buck Bunny") }
     var results by remember { mutableStateOf(emptyList<CloudStreamSearchItem>()) }
     var detail by remember { mutableStateOf<CloudStreamLoadItem?>(null) }
-    var resolvedEpisode by remember { mutableStateOf<CloudStreamEpisode?>(null) }
-    var resolvedSources by remember { mutableStateOf(emptyList<CloudStreamPlaybackSource>()) }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -97,8 +94,6 @@ internal fun DesktopCs3RuntimeLab() {
                         launchOperation {
                             results = emptyList()
                             detail = null
-                            resolvedEpisode = null
-                            resolvedSources = emptyList()
                             val response = runtime.searchAll(term)
                             results = response.values.flatMap { result ->
                                 when (result) {
@@ -114,8 +109,6 @@ internal fun DesktopCs3RuntimeLab() {
                     TextButton(enabled = !busy, onClick = {
                         launchOperation {
                             detail = null
-                            resolvedEpisode = null
-                            resolvedSources = emptyList()
                             when (val result = runtime.load(item)) {
                                 is DesktopCs3Result.Success -> detail = result.value
                                 is DesktopCs3Result.Failure -> message = result.message
@@ -128,6 +121,16 @@ internal fun DesktopCs3RuntimeLab() {
                     loaded.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (loaded.providerId == Cs3OpenMedia.providerId && loaded.data == Cs3OpenMedia.contentId) {
                         Text(Cs3OpenMedia.licenseUrl, style = MaterialTheme.typography.bodySmall)
+                        if (playPortedMedia != null) {
+                            TextButton(enabled = !busy, onClick = {
+                                message = "Open-media player handoff requested."
+                                playPortedMedia(Cs3PortedPlaybackRequest(
+                                    providerId = Cs3OpenMedia.providerId, title = Cs3OpenMedia.title,
+                                    contentType = "movie", contentId = Cs3OpenMedia.contentId,
+                                    source = Cs3OpenMedia.source,
+                                ))
+                            }) { Text("Test ported player handoff (open media)") }
+                        }
                         if (playOpenMedia != null) {
                             TextButton(enabled = !busy, onClick = {
                                 launchOperation {
@@ -155,62 +158,30 @@ internal fun DesktopCs3RuntimeLab() {
                             }) { Text("Play from beginning") }
                         }
                     }
-                    if (loaded.episodes.isEmpty() && loaded.providerId != Cs3OpenMedia.providerId && playPortedMedia != null) {
-                        TextButton(enabled = !busy, onClick = {
-                            launchOperation {
-                                resolvedEpisode = null
-                                resolvedSources = emptyList()
-                                when (val result = runtime.resolve(loaded)) {
-                                    is DesktopCs3Result.Success -> resolvedSources = result.value
-                                    is DesktopCs3Result.Failure -> message = result.message
-                                }
-                            }
-                        }) { Text("Resolve movie links") }
-                    }
-                    loaded.episodes.forEach { episode ->
-                        TextButton(enabled = !busy, onClick = {
-                            launchOperation {
-                                resolvedEpisode = episode
-                                resolvedSources = emptyList()
-                                when (val result = runtime.resolve(loaded, episode)) {
-                                    is DesktopCs3Result.Success -> {
-                                        if (loaded.providerId == "builtin-fixture") {
-                                            message = result.value.joinToString("\n") {
-                                                "${episode.name} → ${it.name}\n${it.url} (fixture, not playable)"
-                                            }
-                                        } else {
-                                            resolvedSources = result.value
-                                        }
-                                    }
-                                    is DesktopCs3Result.Failure -> message = result.message
-                                }
-                            }
-                        }) { Text("Resolve ${episode.name}") }
-                    }
-                    if (resolvedSources.isNotEmpty() && playPortedMedia != null) {
-                        resolvedSources.forEach { source ->
+                    if (loaded.providerId == "builtin-fixture") {
+                        loaded.episodes.forEach { episode ->
                             TextButton(enabled = !busy, onClick = {
-                                val ep = resolvedEpisode
-                                val contentId = if (ep != null) {
-                                    "cs3port:${loaded.providerId}:${loaded.data}:${ep.season ?: 1}:${ep.episode ?: ep.name}"
-                                } else {
-                                    "cs3port:${loaded.providerId}:${loaded.data}"
+                                launchOperation {
+                                    when (val result = runtime.resolve(loaded, episode)) {
+                                        is DesktopCs3Result.Success -> message =
+                                            result.value.joinToString("\n") { "${episode.name} → ${it.name} (fixture, not playable)" }
+                                        is DesktopCs3Result.Failure -> message = result.message
+                                    }
                                 }
-                                message = "CS3 playback requested."
-                                playPortedMedia(
-                                    Cs3PortedPlaybackRequest(
-                                        providerId = loaded.providerId,
-                                        title = loaded.name,
-                                        contentType = loaded.type.nuvioType,
-                                        contentId = contentId,
-                                        seasonNumber = ep?.season,
-                                        episodeNumber = ep?.episode,
-                                        episodeTitle = ep?.name,
-                                        posterUrl = loaded.posterUrl,
-                                        source = source,
-                                    )
-                                )
-                            }) { Text("Play: ${source.name}") }
+                            }) { Text("Resolve ${episode.name}") }
+                        }
+                    } else if (loaded.providerId != Cs3OpenMedia.providerId && playPortedMedia != null) {
+                        var chooseSource by remember(loaded) { mutableStateOf(false) }
+                        NuvioPrimaryButton(text = "Choose episode & source", enabled = !busy,
+                            onClick = { chooseSource = true })
+                        if (chooseSource) {
+                            ProviderResolveDialog(runtime, loaded, null, null,
+                                onDismiss = { chooseSource = false },
+                                onPlay = { request ->
+                                    chooseSource = false
+                                    message = "CS3 playback requested."
+                                    playPortedMedia(request)
+                                })
                         }
                     }
                 }
