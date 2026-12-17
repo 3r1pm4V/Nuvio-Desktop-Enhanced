@@ -523,6 +523,8 @@ object SyncManager {
         stopPeriodicNuvioSyncPull()
         periodicNuvioSyncProfileId = profileId
         periodicNuvioSyncPullJob = accountScopeSnapshot().launch {
+            // Child is cancelled on background, profile switch and account reset.
+            launch { RealtimeWatchSync.run(authState.userId, profileId) }
             while (isActive) {
                 delay(PERIODIC_NUVIO_SYNC_PULL_INTERVAL_MS)
 

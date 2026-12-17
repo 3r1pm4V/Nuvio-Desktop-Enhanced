@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.ServerConfigurationRepository
+import com.nuvio.app.core.sync.RealtimeWatchSync
 import com.nuvio.app.features.cloudstream.Cs3OpenMedia
 import com.nuvio.app.features.cloudstream.LocalCs3OpenMediaPlayback
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -30,6 +31,7 @@ internal fun Cs3SyncTestPanel(showPlaybackControls: Boolean = true) {
     val profiles by ProfileRepository.state.collectAsState()
     val config by ServerConfigurationRepository.active.collectAsState()
     val progress by WatchProgressRepository.uiState.collectAsState()
+    val realtimeStatus by RealtimeWatchSync.status.collectAsState()
     val user = auth as? AuthState.Authenticated
     val profile = profiles.activeProfile
     val validProfile = user != null && !user.isAnonymous && profile != null &&
@@ -44,6 +46,7 @@ internal fun Cs3SyncTestPanel(showPlaybackControls: Boolean = true) {
         val scope = rememberCoroutineScope()
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Cross-device progress test", style = MaterialTheme.typography.titleMedium)
+            Text("Realtime: " + realtimeStatus.label)
             Text(Cs3OpenMedia.title + " — " + Cs3OpenMedia.attribution)
             Text("Use the same authorized backend, signed-in account and profile on Android and Windows. Select Nuvio Sync as watch progress source.")
             Text("Profile: " + (profile?.profileIndex?.toString() ?: "not selected") +

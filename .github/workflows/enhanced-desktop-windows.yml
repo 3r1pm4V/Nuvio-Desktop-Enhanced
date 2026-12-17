@@ -1,4 +1,4 @@
-name: Enhanced Desktop CS3 v0.5 - Windows x64
+name: Enhanced Desktop CS3 v0.6 - Windows x64
 on:
   workflow_dispatch:
   push:
@@ -42,7 +42,7 @@ jobs:
       - name: Test CS3 catalog and JVM runtime
         shell: pwsh
         run: |
-          & .\gradlew.bat :composeApp:desktopTest --tests 'com.nuvio.app.features.cloudstream.*' "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" --no-configuration-cache --stacktrace
+          & .\gradlew.bat :composeApp:desktopTest --tests 'com.nuvio.app.features.cloudstream.*' --tests 'com.nuvio.app.core.sync.RealtimeWatchSyncTest' "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" --no-configuration-cache --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare authorized Supabase client configuration (optional)
         env:
@@ -131,7 +131,7 @@ jobs:
           Get-FileHash $msi[0].FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v7
         with:
-          name: Nuvio-Desktop-Enhanced-CS3-v0.5-windows-x64
+          name: Nuvio-Desktop-Enhanced-CS3-v0.6-windows-x64
           path: composeApp/build/compose/release-msis/*.msi
           if-no-files-found: error
           retention-days: 14
@@ -139,6 +139,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: CS3-v0.5-test-results
+          name: CS3-v0.6-test-results
           path: composeApp/build/test-results/desktopTest/
           if-no-files-found: ignore
