@@ -2,7 +2,6 @@ package com.nuvio.app.features.cloudstream
 
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.ServerConfigurationRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import io.github.jan.supabase.SupabaseClient
@@ -41,8 +40,6 @@ internal object Cs3HistorySync {
     val state = _state.asStateFlow()
     private var client: SupabaseClient? = null
     private var job: Job? = null
-    private val projectPattern = Regex("https://[a-z0-9]{20}\\.supabase\\.co")
-    private val keyPattern = Regex("sb_publishable_[A-Za-z0-9_-]{20,200}")
 
     internal fun activeScope(profileId: Int): String? {
         val user = AuthRepository.state.value as? AuthState.Authenticated ?: return null
@@ -53,19 +50,17 @@ internal object Cs3HistorySync {
     // Never reuse the official Auth plugin session store; this is a distinct account/project.
     suspend fun connect(url: String, key: String, email: String, password: String, profileId: Int, upload: Boolean) = mutex.withLock {
         stopLocked()
-        val endpoint = url.trim().trimEnd('/')
-        val publicKey = key.trim()
+        val config = Cs3HistoryConfigs.validate(url, key, email)
         val scopeKey = activeScope(profileId)
-        if (scopeKey == null || !projectPattern.matches(endpoint) || !keyPattern.matches(publicKey) ||
-            endpoint.equals(ServerConfigurationRepository.active.value.backendUrl.trimEnd('/'), ignoreCase = true) ||
-            email.isBlank() || password.isBlank()) {
+        if (scopeKey == null || config == null || password.isBlank()) {
             _state.value = Cs3HistoryState("Use a separate Supabase project URL, publishable key and account; select a signed-in Nuvio profile.")
             return@withLock
         }
         _state.value = Cs3HistoryState("Connecting…")
         var fresh: SupabaseClient? = null
+        var authenticated = false
         try {
-            val created = createSupabaseClient(endpoint, publicKey) {
+            val created = createSupabaseClient(config.url, config.key) {
                 install(Auth) {
                     autoLoadFromStorage = false
                     autoSaveToStorage = false
@@ -75,9 +70,10 @@ internal object Cs3HistorySync {
             fresh = created
             val rows = withTimeout(25_000L) {
                 created.auth.signInWith(Email) {
-                    this.email = email.trim()
+                    this.email = config.email
                     this.password = password
                 }
+                authenticated = true
                 pull(created, scopeKey)
             }
             check(activeScope(profileId) == scopeKey)
@@ -121,12 +117,12 @@ internal object Cs3HistorySync {
                 }
             }
         } catch (timeout: TimeoutCancellationException) {
-            _state.value = Cs3HistoryState("Connection timed out.")
+            _state.value = Cs3HistoryState(if (authenticated) "Signed in, but history request timed out. Check network and SQL migration." else "Private sign-in timed out. Check network and project availability.")
         } catch (cancelled: CancellationException) {
             _state.value = Cs3HistoryState()
             throw cancelled
         } catch (_: Exception) {
-            _state.value = Cs3HistoryState("Connection failed. Check your separate project, account and installed SQL migration.")
+            _state.value = Cs3HistoryState(if (authenticated) "Signed in, but history request failed. Check SQL migration and permissions." else "Private sign-in failed. Check project URL, publishable key, account, password and network.")
         } finally {
             withContext(NonCancellable) { fresh?.let { runCatching { it.close() } } }
         }
