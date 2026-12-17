@@ -46,7 +46,7 @@ internal fun enrichWatchProgressEntry(
 }
 
 internal fun WatchProgressEntry.needsRemoteMetadataEnrichment(): Boolean =
-    !Cs3OpenMedia.matches(parentMetaId, videoId) && (title.isBlank() ||
+    !parentMetaId.startsWith("cs3local:") && !Cs3OpenMedia.matches(parentMetaId, videoId) && (title.isBlank() ||
         title.equals(parentMetaId, ignoreCase = true) ||
         poster.isNullOrBlank() ||
         background.isNullOrBlank())

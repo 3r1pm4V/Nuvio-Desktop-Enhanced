@@ -83,6 +83,10 @@ import com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentCache
 import com.nuvio.app.features.watchprogress.CurrentDateProvider
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesUiState
+import com.nuvio.app.features.cloudstream.Cs3HistorySync
+import com.nuvio.app.features.cloudstream.Cs3HistoryIdentity
+import com.nuvio.app.features.cloudstream.mergeCs3HistoryItems
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import com.nuvio.app.features.watchprogress.ContinueWatchingSortMode
 import com.nuvio.app.features.watchprogress.isMalformedNextUpSeedContentId
@@ -609,7 +613,7 @@ fun HomeScreen(
     val shuffledContinueWatchingItems = remember(rawShuffledContinueWatchingItems, cwPosterPattern) {
         rawShuffledContinueWatchingItems.withCustomPosterUrls(cwPosterPattern)
     }
-    val (continueWatchingItems, upcomingItems) = remember(
+    val (nativeContinueWatchingItems, upcomingItems) = remember(
         shuffledContinueWatchingItems,
         continueWatchingPreferences.sortMode,
     ) {
@@ -617,6 +621,20 @@ fun HomeScreen(
             items = shuffledContinueWatchingItems,
             mode = continueWatchingPreferences.sortMode,
         )
+    }
+    val privateCs3History by Cs3HistorySync.state.collectAsStateWithLifecycle()
+    val continueWatchingItems = remember(nativeContinueWatchingItems, privateCs3History, activeProfileId) {
+        mergeCs3HistoryItems(nativeContinueWatchingItems, privateCs3History.visibleRows(activeProfileId), localPlayable = false)
+    }
+    val safeCs3Click: (ContinueWatchingItem) -> Unit = { item ->
+        if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId)) {
+            NuvioToastController.show("CS3 source unavailable on this device. Your watch progress is preserved.")
+        } else onContinueWatchingClick?.invoke(item)
+    }
+    val safeCs3LongPress: (ContinueWatchingItem) -> Unit = { item ->
+        if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId)) {
+            NuvioToastController.show("This CS3 history entry is display-only.")
+        } else onContinueWatchingLongPress?.invoke(item)
     }
     val hasContinueWatchingRows = continueWatchingItems.isNotEmpty() || upcomingItems.isNotEmpty()
 
@@ -1167,8 +1185,8 @@ fun HomeScreen(
                         layout = continueWatchingLayout,
                         continueWatchingListState = continueWatchingListState,
                         upcomingListState = upcomingListState,
-                        onItemClick = onContinueWatchingClick,
-                        onItemLongPress = onContinueWatchingLongPress,
+                        onItemClick = safeCs3Click,
+                        onItemLongPress = safeCs3LongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
                     )
                     items(
@@ -1192,8 +1210,8 @@ fun HomeScreen(
                         layout = continueWatchingLayout,
                         continueWatchingListState = continueWatchingListState,
                         upcomingListState = upcomingListState,
-                        onItemClick = onContinueWatchingClick,
-                        onItemLongPress = onContinueWatchingLongPress,
+                        onItemClick = safeCs3Click,
+                        onItemLongPress = safeCs3LongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
                     )
                     item(key = "home_empty", contentType = "empty") {
@@ -1293,8 +1311,8 @@ fun HomeScreen(
                         layout = continueWatchingLayout,
                         continueWatchingListState = continueWatchingListState,
                         upcomingListState = upcomingListState,
-                        onItemClick = onContinueWatchingClick,
-                        onItemLongPress = onContinueWatchingLongPress,
+                        onItemClick = safeCs3Click,
+                        onItemLongPress = safeCs3LongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
                     )
 

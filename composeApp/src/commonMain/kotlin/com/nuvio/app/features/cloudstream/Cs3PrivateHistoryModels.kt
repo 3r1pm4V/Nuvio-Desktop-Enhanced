@@ -1,0 +1,127 @@
+package com.nuvio.app.features.cloudstream
+
+import com.nuvio.app.features.watchprogress.ContinueWatchingItem
+import com.nuvio.app.features.watchprogress.WatchProgressEntry
+import com.nuvio.app.features.watchprogress.toContinueWatchingItem
+import kotlinx.serialization.Serializable
+
+// These are display-only history references, never a playback route or a provider identity.
+internal object Cs3HistoryIdentity {
+    private val localPattern = Regex("cs3local:[0-9a-f]{64}")
+    fun isLocal(id: String) = localPattern.matches(id)
+    fun isDisplay(id: String) = id.startsWith("cs3history:")
+    fun titleKey(id: String): String? = id.takeIf(::isLocal)?.let {
+        sha256Hex(("cs3-history-title-v1:" + it).encodeToByteArray())
+    }
+    fun episodeKey(parent: String, video: String): String? =
+        if (isLocal(parent) && isLocal(video))
+            sha256Hex(("cs3-history-episode-v1:" + parent + ":" + video).encodeToByteArray())
+        else null
+    fun scope(userId: String, profileId: Int) =
+        sha256Hex(("cs3-history-profile-v1:" + userId + ":" + profileId).encodeToByteArray())
+}
+
+@Serializable
+internal data class Cs3HistoryRow(
+    val title_key: String,
+    val episode_key: String,
+    val content_type: String,
+    val title: String,
+    val poster: String? = null,
+    val background: String? = null,
+    val provider: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episode_title: String? = null,
+    val position_ms: Long,
+    val duration_ms: Long,
+    val last_watched: Long,
+    val completed: Boolean = false,
+) {
+    fun valid(): Boolean =
+        keyPattern.matches(title_key) && keyPattern.matches(episode_key) &&
+            content_type in setOf("movie", "series") &&
+            cleanLabel(title, 300) == title &&
+            title.isNotBlank() && position_ms >= 0L && duration_ms > 0L &&
+            position_ms <= duration_ms && duration_ms <= maxDuration &&
+            last_watched > 0L &&
+            (season == null || season in 0..10000) &&
+            (episode == null || episode in 0..100000) &&
+            (provider == null || cleanLabel(provider, 120) == provider) &&
+            (episode_title == null || cleanLabel(episode_title, 200) == episode_title) &&
+            (poster == null || publicArtwork(poster) == poster) &&
+            (background == null || publicArtwork(background) == background)
+
+    fun displayItem(): ContinueWatchingItem = WatchProgressEntry(
+        contentType = content_type,
+        parentMetaId = "cs3history:" + title_key,
+        parentMetaType = content_type,
+        videoId = "cs3history:" + episode_key,
+        title = title, poster = poster, background = background,
+        seasonNumber = season, episodeNumber = episode, episodeTitle = episode_title,
+        lastPositionMs = position_ms, durationMs = duration_ms,
+        lastUpdatedEpochMs = last_watched, isCompleted = completed,
+    ).toContinueWatchingItem().let { item ->
+        item.copy(subtitle = listOf(item.subtitle, provider.orEmpty(), "CS3 · source unavailable on this device")
+            .filter { it.isNotBlank() }.joinToString(" · "))
+    }
+
+    companion object {
+        private val keyPattern = Regex("[0-9a-f]{64}")
+        private const val maxDuration = 7L * 24 * 60 * 60 * 1000
+        fun from(entry: WatchProgressEntry): Cs3HistoryRow? {
+            val titleKey = Cs3HistoryIdentity.titleKey(entry.parentMetaId) ?: return null
+            val episodeKey = Cs3HistoryIdentity.episodeKey(entry.parentMetaId, entry.videoId) ?: return null
+            val title = cleanLabel(entry.title, 300) ?: return null
+            if (entry.title == entry.parentMetaId || title.startsWith("cs3local:")) return null
+            return Cs3HistoryRow(
+                title_key = titleKey, episode_key = episodeKey, content_type = entry.contentType,
+                title = title, poster = publicArtwork(entry.poster), background = publicArtwork(entry.background),
+                provider = cleanLabel(entry.providerName, 120),
+                season = entry.seasonNumber, episode = entry.episodeNumber,
+                episode_title = cleanLabel(entry.episodeTitle, 200),
+                position_ms = entry.lastPositionMs.coerceIn(0, entry.durationMs.coerceAtLeast(0)),
+                duration_ms = entry.durationMs, last_watched = entry.lastUpdatedEpochMs,
+                completed = entry.isEffectivelyCompleted,
+            ).takeIf { it.valid() }
+        }
+    }
+}
+
+private fun cleanLabel(value: String?, max: Int): String? = value?.trim()?.take(max)
+    ?.takeIf { it.isNotBlank() && it.none { ch -> ch.code < 32 || ch.code == 127 } &&
+        !it.contains("://") && !it.startsWith("cs3local:") }
+
+// Restrict to ordinary HTTPS image paths, never share query parameters or credentials.
+private val artworkPattern = Regex("https://[A-Za-z0-9.-]+/[A-Za-z0-9_./%+~@!(),=-]+", RegexOption.IGNORE_CASE)
+private fun publicArtwork(value: String?): String? = value?.takeIf {
+    it.length <= 500 && artworkPattern.matches(it) &&
+        Regex("[A-Za-z0-9.-]+\\.[A-Za-z]{2,}").matches(it.substringAfter("://").substringBefore('/')) &&
+        listOf(".local", ".internal", ".lan", ".localhost").none { suffix ->
+            it.substringAfter("://").substringBefore('/').endsWith(suffix, ignoreCase = true)
+        } &&
+        !it.contains("token", ignoreCase = true) && !it.contains("secret", ignoreCase = true) &&
+        !it.contains("signature", ignoreCase = true)
+}
+
+/** Merge display-only remote history at the Home UI boundary. Never mutate native progress or routes. */
+internal fun mergeCs3HistoryItems(
+    current: List<ContinueWatchingItem>,
+    rows: List<Cs3HistoryRow>,
+    localPlayable: Boolean,
+): List<ContinueWatchingItem> {
+    val latest = rows.filter { it.valid() }.groupBy { it.title_key }.mapValues { (_, group) ->
+        group.maxWith(compareBy<Cs3HistoryRow> { it.last_watched }.thenBy { it.episode_key })
+    }
+    if (latest.isEmpty()) return current
+    val represented = mutableSetOf<String>()
+    val result = current.mapNotNull { item ->
+        val key = Cs3HistoryIdentity.titleKey(item.parentMetaId) ?: return@mapNotNull item
+        val row = latest[key] ?: return@mapNotNull item
+        val first = represented.add(key)
+        if (localPlayable) item else if (!first || row.completed) null else row.displayItem()
+    }
+    val extra = latest.values.filter { it.title_key !in represented && !it.completed }
+        .sortedByDescending { it.last_watched }.map { it.displayItem() }
+    return extra + result
+}

@@ -86,6 +86,7 @@ internal fun Cs3SyncTestPanel(showPlaybackControls: Boolean = true) {
             else if (!sourceMatches) Text("Select Nuvio Sync in tracking settings to test cross-device progress.")
             result?.let { Text(it) }
             Text("This built-in video is a sync test, not a port of Android CS3 plugins.", style = MaterialTheme.typography.bodySmall)
+            Cs3PrivateHistoryPanel(profile?.profileIndex, validProfile, upload = false)
         }
     }
 }

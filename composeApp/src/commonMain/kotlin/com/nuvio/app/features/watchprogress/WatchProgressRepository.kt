@@ -1186,6 +1186,8 @@ object WatchProgressRepository {
         upsert(session = session, snapshot = snapshot, persist = true, syncRemote = syncRemote)
     }
 
+    internal fun cs3HistoryExport(profileId: Int): List<com.nuvio.app.features.cloudstream.Cs3HistoryRow> = emptyList()
+
     fun applyExternalProgress(entries: List<WatchProgressEntry>) {
         ensureLoaded()
         var changed = false
