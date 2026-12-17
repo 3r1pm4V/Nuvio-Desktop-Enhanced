@@ -27,3 +27,8 @@ Nhánh phát triển Windows x64 từ NuvioDesktop GPL-3.0 và catalog foundatio
 
 ## Phạm vi
 Chưa tích hợp tìm kiếm/phát provider CS3 bên ngoài catalog/lab. Cần chọn provider hợp pháp có mã nguồn, xác minh giấy phép và chuyển sang API adapter JVM. Nuvio JavaScript plugin hiện tại vẫn dùng hệ thống cũ. Auto-refresh metadata chỉ chạy khi mở Settings, không có dịch vụ update nền. Không truyền URL chứa credentials/token vào repo catalog. Không khẳng định runtime/cài đè/kết nối backend nếu chưa test thiết bị.
+
+## v0.7 — Source-level JVM provider port foundation
+- Lớp `PortedMainApi` và `DesktopCs3PortAdapter` ánh xạ search/load/loadLinks callback sang runtime hiện tại, bảo toàn opaque episode data, headers và subtitles; từ chối duplicate episode payload. Provider open media chuyển sang adapter, giữ nguyên ID và descriptor.
+- Thêm test fixture source port và regression Big Buck Bunny; chưa tương thích binary CloudStream .cs3/Android SDK, chưa port external providers.
+- `providers/sources.json` theo dõi SDK CloudStream GPL-3.0 tại pin đã xác minh, chưa có provider bên ngoài được review. Workflow read-only phát hiện ref thay đổi, upload báo cáo; không tự clone/execute/update pin/phát hành. Schedule chỉ hoạt động khi workflow có trên default branch. Push source đã duyệt vào nhánh phát triển kích hoạt MSI CI.

@@ -48,10 +48,10 @@ internal fun DesktopCs3RuntimeLab() {
 
     NuvioSurfaceCard {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("JVM runtime lab & open media", style = MaterialTheme.typography.titleMedium)
+            Text("JVM provider port lab & open media", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Search Big Buck Bunny for playable open media, or Desktop for the offline episode fixture. " +
-                    "Downloaded Android CS3 plugins are not executable.",
+                    "Open media uses the compiled-in source adapter. Downloaded Android CS3 plugins are not executable.",
                 style = MaterialTheme.typography.bodySmall,
             )
             TextButton(onClick = { expanded = !expanded }, enabled = !busy) {

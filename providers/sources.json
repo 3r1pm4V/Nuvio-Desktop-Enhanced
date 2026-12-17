@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "id": "cloudstream-sdk-reference",
+      "kind": "sdk_reference",
+      "repository": "https://github.com/recloudstream/cloudstream.git",
+      "ref": "refs/heads/master",
+      "approved_commit": "744105c80e0cb7069ccffce52300fafaa33ddd3e",
+      "license": "GPL-3.0",
+      "license_url": "https://github.com/recloudstream/cloudstream/blob/744105c80e0cb7069ccffce52300fafaa33ddd3e/LICENSE"
+    }
+  ]
+}
