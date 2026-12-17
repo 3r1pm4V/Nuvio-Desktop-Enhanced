@@ -196,6 +196,7 @@ internal fun DesktopCs3RuntimeLab() {
                                 } else {
                                     "cs3port:${loaded.providerId}:${loaded.data}"
                                 }
+                                message = "CS3 playback requested."
                                 playPortedMedia(
                                     Cs3PortedPlaybackRequest(
                                         providerId = loaded.providerId,

@@ -64,7 +64,26 @@ internal data class Cs3PortedPlaybackRequest(
     val posterUrl: String? = null,
     val source: CloudStreamPlaybackSource,
     val initialPositionMs: Long? = null,
-)
+) {
+    fun toPlayerLaunch(profileId: Int): PlayerLaunch = PlayerLaunch(
+        profileId = profileId,
+        title = title,
+        sourceUrl = source.url,
+        sourceHeaders = source.headers,
+        poster = posterUrl,
+        seasonNumber = seasonNumber,
+        episodeNumber = episodeNumber,
+        episodeTitle = episodeTitle,
+        streamTitle = source.name,
+        providerName = providerId,
+        providerAddonId = providerId,
+        contentType = contentType,
+        videoId = contentId,
+        parentMetaId = contentId,
+        parentMetaType = contentType,
+        initialPositionMs = initialPositionMs?.coerceAtLeast(0L) ?: 0L,
+    )
+}
 
 internal val LocalCs3PortedPlayback = staticCompositionLocalOf<
     ((Cs3PortedPlaybackRequest) -> Unit)?

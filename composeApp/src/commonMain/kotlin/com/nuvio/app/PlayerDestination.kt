@@ -38,6 +38,7 @@ internal fun PlayerDestination(
     val launch = remember(route.launchId) { PlayerLaunchStore.get(route.launchId) }
     if (launch == null) {
         LaunchedEffect(route.launchId) {
+            NuvioToastController.show("Playback request is no longer available. Please select the source again.")
             popBack()
         }
         Box(modifier = Modifier.fillMaxSize())
@@ -62,6 +63,9 @@ internal fun PlayerDestination(
         { handler: (() -> Unit)? -> onSystemBackHandlerChanged(route, handler) }
     }
     LaunchedEffect(launch.videoId) {
+        if (launch.parentMetaId.startsWith("cs3port:")) {
+            NuvioToastController.show("CS3 player opened.")
+        }
         launch.videoId?.let { ResumePromptRepository.markPlayerEntered(it) }
     }
     PlayerScreen(

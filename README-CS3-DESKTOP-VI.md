@@ -32,3 +32,8 @@ Chưa tích hợp tìm kiếm/phát provider CS3 bên ngoài catalog/lab. Cần 
 - Lớp `PortedMainApi` và `DesktopCs3PortAdapter` ánh xạ search/load/loadLinks callback sang runtime hiện tại, bảo toàn opaque episode data, headers và subtitles; từ chối duplicate episode payload. Provider open media chuyển sang adapter, giữ nguyên ID và descriptor.
 - Thêm test fixture source port và regression Big Buck Bunny; chưa tương thích binary CloudStream .cs3/Android SDK, chưa port external providers.
 - `providers/sources.json` theo dõi SDK CloudStream GPL-3.0 tại pin đã xác minh, chưa có provider bên ngoài được review. Workflow read-only phát hiện ref thay đổi, upload báo cáo; không tự clone/execute/update pin/phát hành. Schedule chỉ hoạt động khi workflow có trên default branch. Push source đã duyệt vào nhánh phát triển kích hoạt MSI CI.
+
+
+## v0.8.7 — Player handoff diagnostic
+- User confirmed v0.8.5 Big Buck Bunny opens and plays, while a ported source Play button leaves Settings visible. Root cause not yet reproduced.
+- Queue ported playback in the root composition, prevent duplicate launches, and show explicit missing-launch/navigation messages and a player-entered toast. Unit test checks the request-to-launch mapping using a synthetic source. No source extraction or authentication changes; test with authorized media on Windows after CI.

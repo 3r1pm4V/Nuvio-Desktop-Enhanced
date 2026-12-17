@@ -745,6 +745,29 @@ internal fun MainAppContent(
     var lastExternalPlayerLaunch by remember { mutableStateOf<PlayerLaunch?>(null) }
     val activePlaybackProfileId = activeProfileIndex ?: ProfileRepository.activeProfileId
     var pendingCs3History by remember(activePlaybackProfileId) { mutableStateOf<Triple<String, Cs3HistoryRow, Boolean>?>(null) }
+    // Queue provider playback at the root rather than navigating from a transient Settings/Search entry.
+    var pendingCs3Playback by remember(activePlaybackProfileId) { mutableStateOf<PlayerLaunch?>(null) }
+    LaunchedEffect(pendingCs3Playback) {
+        val launch = pendingCs3Playback ?: return@LaunchedEffect
+        pendingCs3Playback = null
+        if (launch.profileId != activePlaybackProfileId) {
+            NuvioToastController.show("CS3 profile changed; please reopen the title.")
+            return@LaunchedEffect
+        }
+        if (navController.currentRoute is PlayerRoute) return@LaunchedEffect
+        val launchId = PlayerLaunchStore.put(launch)
+        val route = PlayerRoute(launchId = launchId, title = launch.title)
+        try {
+            navController.navigate(route)
+            if (onNavigate == null && navController.currentRoute != route) {
+                PlayerLaunchStore.remove(launchId)
+                NuvioToastController.show("CS3 player navigation did not complete.")
+            }
+        } catch (error: Exception) {
+            PlayerLaunchStore.remove(launchId)
+            NuvioToastController.show("Could not open CS3 player.")
+        }
+    }
     val launchExternalPlayer = rememberExternalPlayerLauncher { result ->
         // Back from the external player: nothing plays its Usenet session any more.
         UsenetPlayback.release(lastExternalPlayerLaunch?.sourceUrl)
@@ -1250,26 +1273,8 @@ internal fun MainAppContent(
         }
 
         fun openCs3PortedMedia(request: Cs3PortedPlaybackRequest) {
-            val launch = PlayerLaunch(
-                profileId = activePlaybackProfileId,
-                title = request.title,
-                sourceUrl = request.source.url,
-                sourceHeaders = request.source.headers,
-                poster = request.posterUrl,
-                seasonNumber = request.seasonNumber,
-                episodeNumber = request.episodeNumber,
-                episodeTitle = request.episodeTitle,
-                streamTitle = request.source.name,
-                providerName = request.providerId,
-                providerAddonId = request.providerId,
-                contentType = request.contentType,
-                videoId = request.contentId,
-                parentMetaId = request.contentId,
-                parentMetaType = request.contentType,
-                initialPositionMs = request.initialPositionMs?.coerceAtLeast(0L) ?: 0L,
-            )
-            val launchId = PlayerLaunchStore.put(launch)
-            navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
+            if (pendingCs3Playback != null || navController.currentRoute is PlayerRoute) return
+            pendingCs3Playback = request.toPlayerLaunch(activePlaybackProfileId)
         }
 
         fun canPlayContinueWatching(item: ContinueWatchingItem): Boolean =
