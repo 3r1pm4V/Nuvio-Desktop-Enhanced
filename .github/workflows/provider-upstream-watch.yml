@@ -19,9 +19,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      - name: Fetch only reviewed watcher files at the workflow commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in providers/sources.json scripts/ci/check_provider_upstream.py scripts/ci/test_check_provider_upstream.py; do
+            mkdir -p "$(dirname "$file")"
+            gh api "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" --jq '.content' | base64 -d > "$file"
+            test -s "$file"
+          done
       - name: Test watcher
         run: python3 -m unittest discover -s scripts/ci -p 'test_check_provider_upstream.py'
       - name: Check reviewed upstream references
