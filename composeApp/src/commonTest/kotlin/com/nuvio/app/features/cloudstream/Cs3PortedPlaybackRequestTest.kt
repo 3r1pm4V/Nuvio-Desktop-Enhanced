@@ -15,11 +15,13 @@ class Cs3PortedPlaybackRequestTest {
         var requested: CloudStreamEpisode? = null
         val session = Cs3PortedSession(detail) { episode ->
             requested = episode
-            listOf(CloudStreamPlaybackSource("Fixture", "https://example.invalid/video"))
+            listOf(CloudStreamPlaybackSource("Fixture", "https://example.invalid/video", isHls = true))
         }
         assertEquals(listOf(1, 2), session.meta.videos.map { it.episode })
         assertTrue(session.streams("cs3port:fixture:wrong:1:2").isEmpty())
-        assertEquals("https://example.invalid/video", session.streams(cs3PortedVideoId(detail, e2)).single().url)
+        val nextStream = session.streams(cs3PortedVideoId(detail, e2)).single()
+        assertEquals("https://example.invalid/video", nextStream.url)
+        assertEquals("hls", nextStream.streamType)
         assertEquals(e2, requested)
         val launch = Cs3PortedPlaybackRequest("fixture", "Test", "series",
             cs3PortedVideoId(detail, e1), seasonNumber = 1, episodeNumber = 1,
@@ -42,6 +44,7 @@ class Cs3PortedPlaybackRequestTest {
                 name = "Test source",
                 url = "https://example.invalid/test.m3u8",
                 headers = mapOf("X-Example" to "fixture"),
+                isHls = true,
             ),
             initialPositionMs = 42000L,
         )
@@ -51,6 +54,8 @@ class Cs3PortedPlaybackRequestTest {
         assertEquals(request.contentId, launch.parentMetaId)
         assertEquals(request.source.url, launch.sourceUrl)
         assertEquals(request.source.headers, launch.sourceHeaders)
+        assertEquals("hls", launch.streamType)
+        assertEquals(null, request.copy(source = request.source.copy(isHls = false)).toPlayerLaunch(2).streamType)
         assertEquals(23, launch.episodeNumber)
         assertEquals(42000L, launch.initialPositionMs)
         assertEquals(0L, request.copy(initialPositionMs = -1).toPlayerLaunch(2).initialPositionMs)

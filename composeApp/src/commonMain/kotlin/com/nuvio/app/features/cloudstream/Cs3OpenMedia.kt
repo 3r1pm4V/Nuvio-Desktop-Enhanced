@@ -72,6 +72,7 @@ internal data class Cs3PortedPlaybackRequest(
         title = title,
         sourceUrl = source.url,
         sourceHeaders = source.headers,
+        streamType = if (source.isHls) "hls" else null,
         externalSubtitles = source.subtitles.map { com.nuvio.app.features.streams.StreamSubtitle(it.url, it.language, it.name, it.headers) },
         poster = posterUrl,
         seasonNumber = seasonNumber,

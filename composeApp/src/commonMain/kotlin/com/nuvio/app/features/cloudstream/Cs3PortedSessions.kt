@@ -37,7 +37,8 @@ internal class Cs3PortedSession(
         if (!contains(videoId)) return emptyList()
         return resolve(episodes[videoId]).map { source ->
             StreamItem(name = source.name, url = source.url, addonName = detail.providerId,
-                addonId = detail.providerId, behaviorHints = StreamBehaviorHints(
+                addonId = detail.providerId, streamType = if (source.isHls) "hls" else null,
+                behaviorHints = StreamBehaviorHints(
                     proxyHeaders = StreamProxyHeaders(request = source.headers)),
                 externalSubtitles = source.subtitles.map {
                     StreamSubtitle(it.url, it.language, it.name, it.headers)
