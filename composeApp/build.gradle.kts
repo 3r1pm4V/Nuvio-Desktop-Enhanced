@@ -1314,6 +1314,7 @@ kotlin {
                 },
             )
             resources.srcDir(desktopSentryResourceDir)
+            if (isWindowsHost) resources.srcDir(layout.buildDirectory.dir("generated/windows-cs3-bundle"))
             dependencies {
                 implementation(compose.desktop.currentOs)
                 if (!isWindowsHost) {
@@ -1453,9 +1454,6 @@ compose.desktop {
             vendor = "Nuvio Media"
             if (isMacHost) {
                 appResourcesRootDir.set(macosPlayerAppResourcesRoot)
-            } else if (isWindowsHost) {
-                val cs3Resources = layout.buildDirectory.dir("generated/windows-cs3-app-resources")
-                if (cs3Resources.get().asFile.isDirectory) appResourcesRootDir.set(cs3Resources)
             }
             modules(
                 "java.instrument",

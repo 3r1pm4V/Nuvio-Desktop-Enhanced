@@ -61,6 +61,22 @@ private const val MacosDarkAquaAppearance = "NSAppearanceNameDarkAqua"
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
+    // Explicit CI-only launcher probe: exercise the installed JVM and bundled sidecar
+    // without signing in, accessing network media or modifying user profiles.
+    System.getenv("NUVIO_WINDOWS_LAUNCH_PROBE")?.takeIf { it.isNotBlank() }?.let { output ->
+        val marker = java.io.File(output)
+        val cache = java.io.File(marker.parentFile, "cs3-launch-probe")
+        val engine = com.nuvio.app.features.cloudstream.SkyCs3RuntimeBundle.ensure(cache)
+        val process = ProcessBuilder(java.io.File(engine, "runtime/bin/java.exe").absolutePath, "-version")
+            .redirectErrorStream(true).redirectOutput(java.io.File(cache, "java-version.txt")).start()
+        if (!process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("CS3 sidecar JVM launch timed out")
+        }
+        check(process.exitValue() == 0)
+        marker.writeText("Nuvio launcher and SkyStream JVM OK")
+        return
+    }
     // On Linux, initialize GTK BEFORE AWT/Compose/Skia to prevent GdkDisplayManager
     // type registration conflict (Skiko partially loads GDK without full GTK init).
     if (System.getProperty("os.name", "").lowercase().contains("linux")) {

@@ -154,8 +154,7 @@ private class SkyCs3Process(data: File) {
     private var sequence = 0
     val alive get() = process.isAlive
     init {
-        val resources = System.getProperty("compose.application.resources.dir") ?: error("CS3 runtime not packaged")
-        val engine = File(resources, "cs3-engine")
+        val engine = SkyCs3RuntimeBundle.ensure()
         val java = File(engine, "runtime/bin/java.exe")
         require(java.isFile && File(engine, "engine/engine-jvm.jar").isFile)
         data.mkdirs()

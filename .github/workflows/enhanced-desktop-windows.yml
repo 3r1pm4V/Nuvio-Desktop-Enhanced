@@ -1,4 +1,4 @@
-name: Enhanced Desktop CS3 v1.3.0 - Windows x64
+name: Enhanced Desktop CS3 v1.3.1 - Windows x64
 on:
   workflow_dispatch:
   push:
@@ -56,6 +56,22 @@ jobs:
           printf 'SkyStream CS3 engine GPL-3.0; corresponding source: https://github.com/akashdh11/skystream/tree/%s/packages/cs3_engine\n' "$sha" > "$dest/NOTICE.txt"
           "$(cygpath -u "$JAVA_HOME")/bin/jlink.exe" --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.dynalink,jdk.zipfs --strip-debug --no-header-files --no-man-pages --compress=2 --output "$dest/runtime"
           test -f "$dest/runtime/bin/java.exe"
+          mkdir -p composeApp/build/generated/windows-cs3-bundle
+          python - <<'PY'
+          import hashlib, pathlib, zipfile
+          root = pathlib.Path("composeApp/build/generated/windows-cs3-app-resources/common/cs3-engine")
+          out = pathlib.Path("composeApp/build/generated/windows-cs3-bundle/sky-cs3-bundle.zip")
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
+              for path in sorted(root.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(root).as_posix())
+          digest = hashlib.sha256()
+          with out.open("rb") as stream:
+              for chunk in iter(lambda: stream.read(65536), b""):
+                  digest.update(chunk)
+          out.with_suffix(".sha256").write_text(digest.hexdigest(), encoding="ascii")
+          print("Packaged isolated CS3 classpath bundle:", out.stat().st_size, "bytes")
+          PY
       - name: Install WebView2 SDK
         shell: pwsh
         run: |
@@ -156,17 +172,39 @@ jobs:
         run: |
           $msi = @(Get-ChildItem "composeApp/build/compose/release-msis" -Filter '*.msi' -File)
           if ($msi.Count -ne 1 -or $msi[0].Length -lt 1000000) { throw "Expected one nontrivial MSI" }
-          if (-not $msi[0].Name.EndsWith('-1.3.0.msi')) { throw "Expected version 1.3.0 in MSI filename" }
+          if (-not $msi[0].Name.EndsWith('-1.3.1.msi')) { throw "Expected version 1.3.1 in MSI filename" }
           $config = @(Get-ChildItem "composeApp/build/generated/runtime-config/kotlin" -Recurse -Filter AppVersionConfig.kt -File)
           if ($config.Count -lt 1) { throw "Generated AppVersionConfig.kt missing" }
           foreach ($file in $config) {
             $contents = Get-Content $file.FullName -Raw
-            if ($contents -notmatch 'DESKTOP_VERSION_NAME = "1\.3\.0"' -or $contents -notmatch 'DESKTOP_VERSION_CODE = 66\b') { throw "Generated desktop version does not match 1.3.0 (66)" }
+            if ($contents -notmatch 'DESKTOP_VERSION_NAME = "1\.3\.1"' -or $contents -notmatch 'DESKTOP_VERSION_CODE = 67\b') { throw "Generated desktop version does not match 1.3.1 (67)" }
           }
           Get-FileHash $msi[0].FullName -Algorithm SHA256
+      - name: Verify installed MSI launcher and bundled CS3 JVM
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem "composeApp/build/compose/release-msis" -Filter '*.msi' -File)[0]
+          $extract = Join-Path $env:RUNNER_TEMP 'nuvio-msi-launch-probe'
+          $marker = Join-Path $env:RUNNER_TEMP 'nuvio-launch-probe.txt'
+          $log = Join-Path $env:RUNNER_TEMP 'nuvio-msi-launch-probe.log'
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          $install = Start-Process msiexec.exe -ArgumentList "/a `"$($msi.FullName)`" /qn TARGETDIR=`"$extract`" /l*v `"$log`"" -PassThru -Wait
+          if ($install.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "MSI administrative extraction failed: $($install.ExitCode)" }
+          $exe = @(Get-ChildItem $extract -Recurse -File -Filter 'NuvioEnhanced.exe')
+          if ($exe.Count -ne 1) { throw "Expected one packaged Nuvio launcher, found $($exe.Count)" }
+          $env:NUVIO_WINDOWS_LAUNCH_PROBE = $marker
+          $app = Start-Process $exe[0].FullName -WorkingDirectory $exe[0].DirectoryName -PassThru
+          try {
+            if (-not $app.WaitForExit(90000)) { throw "Packaged launcher failed to complete the startup probe" }
+            if ($app.ExitCode -ne 0 -or -not (Test-Path $marker)) { throw "Packaged launcher failed before JVM/CS3 probe completed: $($app.ExitCode)" }
+            Get-Content $marker
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+            Remove-Item Env:NUVIO_WINDOWS_LAUNCH_PROBE -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@v7
         with:
-          name: Nuvio-Desktop-Enhanced-CS3-v1.3.0-windows-x64
+          name: Nuvio-Desktop-Enhanced-CS3-v1.3.1-windows-x64
           path: composeApp/build/compose/release-msis/*.msi
           if-no-files-found: error
           retention-days: 14
@@ -174,6 +212,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: CS3-v1.3.0-test-results
+          name: CS3-v1.3.1-test-results
           path: composeApp/build/test-results/desktopTest/
           if-no-files-found: ignore
