@@ -10,7 +10,7 @@ internal object Cs3HistoryIdentity {
     private val localPattern = Regex("cs3local:[0-9a-f]{64}")
     fun isLocal(id: String) = localPattern.matches(id)
     fun isDisplay(id: String) = id.startsWith("cs3history:")
-    fun isPorted(id: String) = id.startsWith("cs3port:kkphim:") || id.startsWith("cs3port:nguonc:")
+    fun isPorted(id: String) = id.startsWith("cs3port:kkphim:") || id.startsWith("cs3port:nguonc:") || Regex("cs3port:sky-[0-9a-f]{32}:[0-9a-f]{64}(:[0-9]+:[0-9]+)?").matches(id)
     fun portedTitleKey(id: String): String? = id.takeIf { Regex("cs3port:(kkphim|nguonc):[a-zA-Z0-9_-]{1,300}").matches(it) }?.let {
         sha256Hex(("cs3-history-ported-title-v1:" + it).encodeToByteArray())
     }

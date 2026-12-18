@@ -14,6 +14,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import com.nuvio.app.features.cloudstream.SkyCs3Registry
+import com.nuvio.app.features.cloudstream.SkyCs3Descriptor
+import javax.swing.JFileChooser
+import javax.swing.filechooser.FileNameExtensionFilter
+import java.io.File
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,6 +66,7 @@ internal fun DesktopCloudStreamSettings(modifier: Modifier = Modifier) {
             NuvioSurfaceCard { Text("Select an active profile to manage CS3 repositories.") }
         } else {
             key(user.userId, profile.profileIndex) {
+                SkyCs3PluginSettings()
                 ScopedCatalogSettings(user.userId, profile.profileIndex)
                 DesktopCs3RuntimeLab()
                 Cs3SyncTestPanel(showPlaybackControls = false)
@@ -85,7 +92,7 @@ private fun ScopedCatalogSettings(userId: String, profileIndex: Int) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Repository catalog", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Browse metadata only. Android CS3/DEX plugins cannot be run on Desktop yet. This catalog is separate from Nuvio JavaScript plugins.",
+                "Browse repository metadata. To run a trusted CS3 package on Windows, import it above. This catalog is separate from Nuvio JavaScript plugins.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -235,7 +242,7 @@ private fun PluginMetadataRow(row: CatalogPluginRow) {
             row.description?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall) }
             Text(
-                "Not runnable on Desktop · " + if (row.hasSha256) "SHA-256 declared" else "No SHA-256 declared",
+                "Catalog metadata · " + if (row.hasSha256) "SHA-256 declared" else "No SHA-256 declared",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -255,5 +262,61 @@ private fun CatalogIcon(iconUrl: String?, name: String) {
                 contentScale = ContentScale.Crop,
             )
         }
+    }
+}
+
+@Composable
+private fun SkyCs3PluginSettings() {
+    val installed by SkyCs3Registry.providers.collectAsState()
+    val scope = rememberCoroutineScope()
+    var selected by remember { mutableStateOf<File?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { SkyCs3Registry.refresh() }
+    NuvioSurfaceCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("CS3 Windows runtime", style = MaterialTheme.typography.titleMedium)
+            Text("Import a trusted .cs3 package. Plugins execute code with your Windows user permissions; the separate JVM is not a security sandbox. Use only sources you are authorized to access.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            NuvioPrimaryButton(text = "Import CS3 file", enabled = !busy, onClick = {
+                val chooser = JFileChooser().apply {
+                    fileFilter = FileNameExtensionFilter("CloudStream packages (*.cs3)", "cs3")
+                    isAcceptAllFileFilterUsed = false
+                }
+                if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) selected = chooser.selectedFile
+            })
+            if (busy) Text("Working…")
+            if (status.isNotBlank()) Text(status)
+            installed.groupBy { it.hash }.values.forEach { group ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(group.joinToString { it.name }, modifier = Modifier.weight(1f))
+                    TextButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try { SkyCs3Registry.remove(group.first()); status = "Plugin removed." }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { status = "Could not remove plugin." }
+                            finally { busy = false }
+                        }
+                    }) { Text("Remove") }
+                }
+            }
+            Text("After importing, enable the provider in Search. Existing built-in providers remain available.")
+        }
+    }
+    selected?.let { file ->
+        AlertDialog(onDismissRequest = { selected = null },
+            title = { Text("Trust this plugin?") },
+            text = { Text(file.name + " will execute with your Windows user permissions. Only continue if you trust its developer.") },
+            dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = {
+                selected = null
+                busy = true
+                scope.launch {
+                    try { status = "Imported " + SkyCs3Registry.install(file) + " provider(s). Enable them in Search." }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { status = "Could not import this package. The plugin or runtime may be incompatible." }
+                    finally { busy = false }
+                }
+            }) { Text("Trust & import") } })
     }
 }

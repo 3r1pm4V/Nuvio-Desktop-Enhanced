@@ -1,4 +1,4 @@
-name: Enhanced Desktop CS3 v1.2.1 - Windows x64
+name: Enhanced Desktop CS3 v1.3.0 - Windows x64
 on:
   workflow_dispatch:
   push:
@@ -28,6 +28,26 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Package pinned SkyStream CS3 engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=f5523ae07d729b579be30976df8783a0b98c4559
+          source_dir="$(mktemp -d)"
+          git -C "$source_dir" init
+          git -C "$source_dir" remote add origin https://github.com/akashdh11/skystream.git
+          git -C "$source_dir" sparse-checkout set --no-cone '/packages/cs3_engine/assets/engine/' '/packages/cs3_engine/LICENSE'
+          git -C "$source_dir" fetch --depth=1 --filter=blob:none origin "$sha"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$sha"
+          dest="composeApp/build/generated/windows-cs3-app-resources/common/cs3-engine"
+          mkdir -p "$dest/engine"
+          cp "$source_dir/packages/cs3_engine/assets/engine/"*.jar "$dest/engine/"
+          test -s "$dest/engine/engine-jvm.jar"
+          cp "$source_dir/packages/cs3_engine/LICENSE" "$dest/LICENSE"
+          printf 'SkyStream CS3 engine GPL-3.0; corresponding source: https://github.com/akashdh11/skystream/tree/%s/packages/cs3_engine\n' "$sha" > "$dest/NOTICE.txt"
+          "$(cygpath -u "$JAVA_HOME")/bin/jlink.exe" --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.dynalink,jdk.zipfs --strip-debug --no-header-files --no-man-pages --compress=2 --output "$dest/runtime"
+          test -f "$dest/runtime/bin/java.exe"
       - name: Install WebView2 SDK
         shell: pwsh
         run: |
@@ -128,17 +148,17 @@ jobs:
         run: |
           $msi = @(Get-ChildItem "composeApp/build/compose/release-msis" -Filter '*.msi' -File)
           if ($msi.Count -ne 1 -or $msi[0].Length -lt 1000000) { throw "Expected one nontrivial MSI" }
-          if (-not $msi[0].Name.EndsWith('-1.2.1.msi')) { throw "Expected version 1.2.1 in MSI filename" }
+          if (-not $msi[0].Name.EndsWith('-1.3.0.msi')) { throw "Expected version 1.3.0 in MSI filename" }
           $config = @(Get-ChildItem "composeApp/build/generated/runtime-config/kotlin" -Recurse -Filter AppVersionConfig.kt -File)
           if ($config.Count -lt 1) { throw "Generated AppVersionConfig.kt missing" }
           foreach ($file in $config) {
             $contents = Get-Content $file.FullName -Raw
-            if ($contents -notmatch 'DESKTOP_VERSION_NAME = "1\.2\.1"' -or $contents -notmatch 'DESKTOP_VERSION_CODE = 65\b') { throw "Generated desktop version does not match 1.2.1 (65)" }
+            if ($contents -notmatch 'DESKTOP_VERSION_NAME = "1\.3\.0"' -or $contents -notmatch 'DESKTOP_VERSION_CODE = 66\b') { throw "Generated desktop version does not match 1.3.0 (66)" }
           }
           Get-FileHash $msi[0].FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v7
         with:
-          name: Nuvio-Desktop-Enhanced-CS3-v1.2.1-windows-x64
+          name: Nuvio-Desktop-Enhanced-CS3-v1.3.0-windows-x64
           path: composeApp/build/compose/release-msis/*.msi
           if-no-files-found: error
           retention-days: 14
@@ -146,6 +166,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: CS3-v1.2.1-test-results
+          name: CS3-v1.3.0-test-results
           path: composeApp/build/test-results/desktopTest/
           if-no-files-found: ignore

@@ -37,6 +37,7 @@ internal class DesktopCs3Runtime(
     providers: List<DesktopCs3Provider>,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val timeoutMs: Long = 10_000,
+    private val additionalProviders: () -> List<DesktopCs3Provider> = { emptyList() },
 ) {
     private val registry = providers.associateBy { it.id }
     private val permits = Semaphore(2)
@@ -49,9 +50,10 @@ internal class DesktopCs3Runtime(
 
     internal fun historyProviderIds(label: String): List<String> {
         val normalized = historyLabel(label)
-        return registry.values.filter { provider ->
+        val builtIn = registry.values.filter { provider ->
             provider.historyAliases.any { historyLabel(it) == normalized }
         }.map { it.id }
+        return builtIn.ifEmpty { additionalProviders().filter { p -> p.historyAliases.any { historyLabel(it) == normalized } }.map { it.id } }
     }
 
     suspend fun search(providerId: String, query: String, refresh: Boolean = false): DesktopCs3Result<List<CloudStreamSearchItem>> {
@@ -59,13 +61,13 @@ internal class DesktopCs3Runtime(
         if (term.isEmpty() || term.length > 200) return DesktopCs3Result.Failure("Invalid search query.")
         val key = providerId to term
         if (refresh) searchCache.invalidate(key)
-        else searchCache.get(key)?.let { return DesktopCs3Result.Success(it) }
+        else if (!providerId.startsWith("sky-")) searchCache.get(key)?.let { return DesktopCs3Result.Success(it) }
         val result = run(providerId) { provider ->
             provider.search(term).take(100).also { items ->
                 require(items.all { it.providerId == provider.id && it.data.isNotBlank() })
             }
         }
-        if (result is DesktopCs3Result.Success && result.value.isNotEmpty()) searchCache.put(key, result.value)
+        if (result is DesktopCs3Result.Success && result.value.isNotEmpty() && !providerId.startsWith("sky-")) searchCache.put(key, result.value)
         return result
     }
 
@@ -106,9 +108,9 @@ internal class DesktopCs3Runtime(
         providerId: String,
         operation: suspend (DesktopCs3Provider) -> T,
     ): DesktopCs3Result<T> {
-        val provider = registry[providerId] ?: return DesktopCs3Result.Failure("Provider is not registered.")
+        val provider = (registry[providerId] ?: additionalProviders().firstOrNull { it.id == providerId }) ?: return DesktopCs3Result.Failure("Provider is not registered.")
         return try {
-            withTimeoutOrNull(timeoutMs) {
+            withTimeoutOrNull(if (providerId.startsWith("sky-")) 120_000L else timeoutMs) {
                 permits.withPermit {
                     withContext(dispatcher) { DesktopCs3Result.Success(operation(provider)) }
                 }
@@ -201,6 +203,9 @@ internal class DesktopCs3SearchCache(
     }
 }
 
-internal val sharedDesktopCs3Runtime by lazy { desktopCs3FixtureRuntime() }
+internal val sharedDesktopCs3Runtime by lazy {
+    DesktopCs3Runtime(listOf(DesktopCs3FixtureProvider, DesktopCs3OpenMediaProvider, DesktopCs3KkPhimProvider, DesktopCs3NguonCProvider),
+        additionalProviders = SkyCs3Registry::available)
+}
 
 private class NoDirectCs3Source : Exception()

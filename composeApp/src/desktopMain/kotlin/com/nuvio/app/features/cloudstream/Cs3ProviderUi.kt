@@ -22,6 +22,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -50,11 +53,11 @@ import java.util.prefs.Preferences
 private val providerNames = linkedMapOf("kkphim" to "KKPhim", "nguonc" to "NguonC")
 private object DesktopProviderPreferences {
     private fun prefs() = Preferences.userRoot().node("com/nuvio/enhanced/cs3-providers")
-    fun enabled(id: String): Boolean = runCatching { prefs().getBoolean(id, true) }.getOrDefault(true)
+    fun enabled(id: String): Boolean = runCatching { prefs().getBoolean(id, !id.startsWith("sky-")) }.getOrDefault(!id.startsWith("sky-"))
     fun set(id: String, enabled: Boolean) { runCatching { prefs().putBoolean(id, enabled) } }
 }
 
-private fun providerName(id: String) = providerNames[id] ?: id
+private fun providerName(id: String) = providerNames[id] ?: SkyCs3Registry.name(id) ?: id
 
 private fun playbackRequest(
     runtime: DesktopCs3Runtime, detail: CloudStreamLoadItem, episode: CloudStreamEpisode?, source: CloudStreamPlaybackSource,
@@ -81,7 +84,12 @@ internal actual fun Cs3ProviderSearchSection(query: String) {
     val runtime = remember { sharedDesktopCs3Runtime }
     val play = LocalCs3PortedPlayback.current
     val active = LocalScreenActive.current
-    var enabled by remember { mutableStateOf(providerNames.keys.filter { DesktopProviderPreferences.enabled(it) }.toSet()) }
+    val auth by AuthRepository.state.collectAsState()
+    val profiles by ProfileRepository.state.collectAsState()
+    val imported by SkyCs3Registry.providers.collectAsState()
+    LaunchedEffect(auth, profiles.activeProfile, active) { SkyCs3Registry.refresh() }
+    val names = providerNames + imported.associate { it.id to it.name }
+    var enabled by remember(names, auth, profiles.activeProfile) { mutableStateOf(names.keys.filter { DesktopProviderPreferences.enabled(it) }.toSet()) }
     var retry by remember(query, enabled) { mutableStateOf(0) }
     var results by remember(query, enabled, retry) { mutableStateOf(emptyList<CloudStreamSearchItem>()) }
     var status by remember(query, enabled, retry) { mutableStateOf("") }
@@ -108,8 +116,8 @@ internal actual fun Cs3ProviderSearchSection(query: String) {
     val colors = MaterialTheme.nuvio.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("CS3 providers", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
-        Row {
-            providerNames.forEach { (id, label) ->
+        LazyRow {
+            items(names.entries.toList(), key = { it.key }) { (id, label) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = id in enabled, onCheckedChange = { checked ->
                         DesktopProviderPreferences.set(id, checked)
@@ -206,7 +214,7 @@ internal actual fun Cs3HistoryPlaybackDialog(
     val colors = MaterialTheme.nuvio.colors
     var retry by remember(row) { mutableStateOf(0) }
     var matched by remember(row, retry) { mutableStateOf<DesktopHistoryMatch?>(null) }
-    LaunchedEffect(row, retry) { matched = runtime.findHistoryCandidate(row, refresh = retry > 0) }
+    LaunchedEffect(row, retry) { SkyCs3Registry.refresh(); matched = runtime.findHistoryCandidate(row, refresh = retry > 0) }
     when (val candidate = matched) {
         is DesktopHistoryMatch.Candidate -> {
             if (!DesktopProviderPreferences.enabled(candidate.detail.providerId)) {
@@ -419,13 +427,21 @@ internal actual fun Cs3PortedHistoryPlaybackDialog(
     var selection by remember(item, retry) { mutableStateOf<Pair<CloudStreamLoadItem, CloudStreamEpisode?>?>(null) }
     var error by remember(item, retry) { mutableStateOf<String?>(null) }
     LaunchedEffect(item, retry) {
+        SkyCs3Registry.refresh()
         if (!Cs3HistoryIdentity.isPorted(item.parentMetaId) || !Regex("[A-Za-z0-9_-]{1,300}").matches(slug) ||
             !DesktopProviderPreferences.enabled(provider)) {
             error = "Source unavailable or disabled. Search for this title again."
             return@LaunchedEffect
         }
         val type = if (item.parentMetaType == "movie") CloudStreamTvType.Movie else CloudStreamTvType.TvSeries
-        when (val result = runtime.load(CloudStreamSearchItem(provider, slug, item.title, type))) {
+        val searchItem = if (provider.startsWith("sky-")) {
+            val candidates = runtime.search(provider, item.title, refresh = true) as? DesktopCs3Result.Success
+            candidates?.value?.singleOrNull { it.data == slug } ?: run {
+                error = "Saved title could not be matched. Search manually."
+                return@LaunchedEffect
+            }
+        } else CloudStreamSearchItem(provider, slug, item.title, type)
+        when (val result = runtime.load(searchItem)) {
             is DesktopCs3Result.Success -> {
                 val detail = result.value
                 val episode = detail.episodes.singleOrNull { cs3PortedVideoId(detail, it) == item.videoId }
