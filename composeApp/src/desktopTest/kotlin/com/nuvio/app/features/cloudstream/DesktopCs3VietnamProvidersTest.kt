@@ -175,6 +175,23 @@ class DesktopCs3VietnamProvidersTest {
     }
 
     @Test
+    fun nguonCRetryReReadsCurrentDirectSource() = runTest {
+        var detailJson = nguonCSeriesDetailJson
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(NguonCPortSource { detailJson })),
+            StandardTestDispatcher(testScheduler))
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(
+            runtime.load(CloudStreamSearchItem("nguonc", "dao-hai-tac", "Đảo Hải Tặc", CloudStreamTvType.TvSeries))
+        ).value
+        assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, detail.episodes[1]))
+        detailJson = detailJson.replace(
+            "\"embed\": \"https://embed.example.invalid/2\"",
+            "\"m3u8\": \"https://stream.example.invalid/nc-ep2.m3u8\"")
+        val sources = assertIs<DesktopCs3Result.Success<List<CloudStreamPlaybackSource>>>(
+            runtime.resolve(detail, detail.episodes[1])).value
+        assertEquals("https://stream.example.invalid/nc-ep2.m3u8", sources.single().url)
+    }
+
+    @Test
     fun nguonCResolvesDirectM3u8AndRejectsEmbedOnly() = runTest {
         val port = NguonCPortSource { url ->
             when {

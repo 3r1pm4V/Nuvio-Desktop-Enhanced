@@ -1274,7 +1274,18 @@ internal fun MainAppContent(
 
         fun openCs3PortedMedia(request: Cs3PortedPlaybackRequest) {
             if (pendingCs3Playback != null || navController.currentRoute is PlayerRoute) return
-            pendingCs3Playback = request.toPlayerLaunch(activePlaybackProfileId)
+            val launch = request.toPlayerLaunch(activePlaybackProfileId)
+            request.session?.let { com.nuvio.app.features.cloudstream.Cs3PortedSessions.register(activePlaybackProfileId, it) }
+            val local = listOfNotNull(
+                WatchProgressRepository.progressForVideo(request.contentId, launch.parentMetaId),
+                WatchProgressRepository.progressForVideo(request.contentId, request.contentId),
+            ).filter { it.videoId == request.contentId && it.providerName == request.providerId &&
+                it.seasonNumber == request.seasonNumber && it.episodeNumber == request.episodeNumber }
+                .maxByOrNull { it.lastUpdatedEpochMs }
+            val useLocal = request.initialPositionMs == null || (request.initialPositionMs > 0L &&
+                request.historyUpdatedAtMs != null && (local?.lastUpdatedEpochMs ?: 0L) > request.historyUpdatedAtMs)
+            val position = if (useLocal) local?.takeIf { it.isResumable }?.lastPositionMs?.coerceAtLeast(0L) ?: 0L else launch.initialPositionMs
+            pendingCs3Playback = launch.copy(initialPositionMs = position)
         }
 
         fun canPlayContinueWatching(item: ContinueWatchingItem): Boolean =
@@ -1484,10 +1495,14 @@ internal fun MainAppContent(
                         onDismiss = { pendingCs3History = null },
                         onPlay = { request ->
                             pendingCs3History = null
-                            if (Cs3HistorySync.activeScope(activePlaybackProfileId) == scope &&
+                            if (pendingCs3Playback == null && navController.currentRoute !is PlayerRoute &&
+                                Cs3HistorySync.activeScope(activePlaybackProfileId) == scope &&
                                 Cs3HistorySync.state.value.visibleRows(activePlaybackProfileId).any {
                                     it.title_key == row.title_key && it.episode_key == row.episode_key && !it.completed
-                                }) openCs3PortedMedia(request)
+                                }) {
+                                com.nuvio.app.features.cloudstream.Cs3PortedWriteback.confirm(activePlaybackProfileId, scope, row, request)
+                                openCs3PortedMedia(request)
+                            }
                             else NuvioToastController.show("CS3 history session changed; please reopen the title.")
                         },
                     )

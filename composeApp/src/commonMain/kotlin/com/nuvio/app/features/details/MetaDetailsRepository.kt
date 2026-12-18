@@ -56,6 +56,11 @@ object MetaDetailsRepository {
     private val cachedMetaByRequestKey = mutableMapOf<String, CachedMetaEntry>()
 
     fun load(type: String, id: String) {
+        if (id.startsWith("cs3port:")) {
+            activeRequestKey = "$type:$id"
+            _uiState.value = MetaDetailsUiState(meta = com.nuvio.app.features.cloudstream.Cs3PortedSessions.meta(id)?.takeIf { it.type == type })
+            return
+        }
         log.d { "load() called — type=$type id=$id" }
         val requestKey = "$type:$id"
         ServerItemRef.parse(id)?.let { ref ->
@@ -188,6 +193,7 @@ object MetaDetailsRepository {
     }
 
     fun peek(type: String, id: String): MetaDetails? {
+        if (id.startsWith("cs3port:")) return com.nuvio.app.features.cloudstream.Cs3PortedSessions.meta(id)?.takeIf { it.type == type }
         val requestKey = "$type:$id"
         val currentMeta = _uiState.value.meta?.takeIf { it.type == type && it.id == id }
         if (currentMeta != null) return currentMeta
@@ -207,6 +213,7 @@ object MetaDetailsRepository {
     }
 
     suspend fun fetch(type: String, id: String, cacheResult: Boolean = true): MetaDetails? {
+        if (id.startsWith("cs3port:")) return com.nuvio.app.features.cloudstream.Cs3PortedSessions.meta(id)?.takeIf { it.type == type }
         val requestKey = "$type:$id"
         cachedMetaByRequestKey[requestKey]?.let { return it.baseMeta }
         ServerItemRef.parse(id)?.let { ref ->

@@ -97,7 +97,7 @@ internal fun Cs3PrivateHistoryPanel(profileId: Int?, enabled: Boolean, upload: B
                 }
                 if (configStatus.isNotEmpty()) Text(configStatus, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 Text(if (sync.scopeKey != null && sync.scopeKey != configScope) "Not connected" else sync.status, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
-                if (!upload) Text("Windows displays CS3 history from Android. Playback requires a compatible provider.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (!upload) Text("Windows can update an existing Android episode after you confirm the matching title and play it. New episodes without a confirmed Android identity stay local.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

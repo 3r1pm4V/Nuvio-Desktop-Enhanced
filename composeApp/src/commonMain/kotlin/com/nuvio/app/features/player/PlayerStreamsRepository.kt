@@ -32,6 +32,9 @@ import com.nuvio.app.features.usenet.BuiltInUsenetOrder
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.features.usenet.UsenetStreamSource
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -226,6 +229,31 @@ object PlayerStreamsRepository {
         badgesHolder: () -> DeferredStreamBadges?,
         setBadges: (DeferredStreamBadges?) -> Unit,
     ) {
+        if (videoId.startsWith("cs3port:")) {
+            val requestKey = "cs3port::$videoId"
+            if (!forceRefresh && requestKeyHolder() == requestKey &&
+                (stateFlow.value.isAnyLoading || stateFlow.value.hasAnyStreams)) return
+            setRequestKey(requestKey)
+            jobHolder()?.cancel()
+            badgesHolder()?.cancel()
+            setBadges(null)
+            stateFlow.value = StreamsUiState(isAnyLoading = true)
+            setJob(scope.launch {
+                val session = com.nuvio.app.features.cloudstream.Cs3PortedSessions.resolveSession(videoId, parentMetaId)
+                val sources = try { session?.streams(videoId).orEmpty() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList() }
+                currentCoroutineContext().ensureActive()
+                if (requestKeyHolder() != requestKey ||
+                    com.nuvio.app.features.cloudstream.Cs3PortedSessions.resolveSession(videoId, parentMetaId) !== session) return@launch
+                val providerId = session?.detail?.providerId ?: "cs3"
+                stateFlow.value = StreamsUiState(groups = listOf(AddonStreamGroup(
+                    addonName = providerId, addonId = providerId, streams = sources,
+                    error = if (sources.isEmpty()) "No supported CS3 source for this episode." else null,
+                )), activeAddonIds = setOf(providerId))
+            })
+            return
+        }
         val pluginUiState = if (AppFeaturePolicy.pluginsEnabled) {
             PluginRepository.initialize()
             PluginRepository.uiState.value

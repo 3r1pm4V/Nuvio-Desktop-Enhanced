@@ -2,8 +2,32 @@ package com.nuvio.app.features.cloudstream
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
 
 class Cs3PortedPlaybackRequestTest {
+    @Test
+    fun seriesSessionKeepsStableTitleAndResolvesExactEpisode() = runTest {
+        val e1 = CloudStreamEpisode("opaque-a", "Episode 1", 1, 1)
+        val e2 = CloudStreamEpisode("opaque-b", "Episode 2", 1, 2)
+        val detail = CloudStreamLoadItem("fixture", "series", "Test", CloudStreamTvType.TvSeries,
+            episodes = listOf(e1, e2))
+        var requested: CloudStreamEpisode? = null
+        val session = Cs3PortedSession(detail) { episode ->
+            requested = episode
+            listOf(CloudStreamPlaybackSource("Fixture", "https://example.invalid/video"))
+        }
+        assertEquals(listOf(1, 2), session.meta.videos.map { it.episode })
+        assertTrue(session.streams("cs3port:fixture:wrong:1:2").isEmpty())
+        assertEquals("https://example.invalid/video", session.streams(cs3PortedVideoId(detail, e2)).single().url)
+        assertEquals(e2, requested)
+        val launch = Cs3PortedPlaybackRequest("fixture", "Test", "series",
+            cs3PortedVideoId(detail, e1), seasonNumber = 1, episodeNumber = 1,
+            source = CloudStreamPlaybackSource("Fixture", "https://example.invalid/video"), session = session).toPlayerLaunch(1)
+        assertEquals(session.parentId, launch.parentMetaId)
+        assertEquals(cs3PortedVideoId(detail, e1), launch.videoId)
+    }
+
     @Test
     fun mapsEpisodeAndResumeToPlayerLaunch() {
         val request = Cs3PortedPlaybackRequest(

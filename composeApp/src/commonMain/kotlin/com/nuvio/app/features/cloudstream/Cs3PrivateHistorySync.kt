@@ -240,9 +240,17 @@ internal object Cs3HistorySync {
                 }
                 try {
                     withTimeout(25_000L) {
-                        if (upload) {
-                            val changed = WatchProgressRepository.cs3HistoryExport(profileId)
-                                .filter { (sent[it.episode_key] ?: -1L) < it.last_watched }
+                        // Desktop exports only explicitly bound, already-existing Android episodes.
+                        var latest = pull(created, scope)
+                        val exported = WatchProgressRepository.cs3HistoryExport(profileId)
+                        if (exported.isNotEmpty()) {
+                            val remote = latest.associateBy { it.episode_key }
+                            val changed = exported.filter { row ->
+                                val current = remote[row.episode_key]
+                                current != null && current.title_key == row.title_key &&
+                                    current.last_watched < row.last_watched &&
+                                    (sent[row.episode_key] ?: -1L) < row.last_watched
+                            }
                             for (batch in changed.chunked(30)) {
                                 check(activeScope(profileId) == scope)
                                 created.postgrest.rpc("cs3_history_push_v1", buildJsonObject {
@@ -252,9 +260,9 @@ internal object Cs3HistorySync {
                                 batch.forEach { sent[it.episode_key] = it.last_watched }
                             }
                             if (sent.size > 400) sent.clear()
+                            if (changed.isNotEmpty()) latest = pull(created, scope)
                         }
                         check(activeScope(profileId) == scope)
-                        val latest = pull(created, scope)
                         if (activeScope(profileId) == scope) {
                             val suffix = if (sessionStored) "" else " · session not saved"
                             _state.value = Cs3HistoryState("Synced · ${latest.size} history entries$suffix", true, scope, latest)
@@ -276,6 +284,7 @@ internal object Cs3HistorySync {
     }
 
     private suspend fun stopLocked() {
+        Cs3PortedWriteback.clear()
         val oldJob = job
         job = null
         jobScope = null

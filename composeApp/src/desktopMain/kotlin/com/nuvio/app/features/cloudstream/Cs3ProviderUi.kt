@@ -56,17 +56,22 @@ private object DesktopProviderPreferences {
 private fun providerName(id: String) = providerNames[id] ?: id
 
 private fun playbackRequest(
-    detail: CloudStreamLoadItem, episode: CloudStreamEpisode?, source: CloudStreamPlaybackSource,
-    resumeMs: Long? = null,
+    runtime: DesktopCs3Runtime, detail: CloudStreamLoadItem, episode: CloudStreamEpisode?, source: CloudStreamPlaybackSource,
+    resumeMs: Long? = null, historyUpdatedAtMs: Long? = null,
 ): Cs3PortedPlaybackRequest {
     // Keep the existing 0.8.5 ported identity format for native local history.
-    val id = if (episode == null) "cs3port:${detail.providerId}:${detail.data}"
-        else "cs3port:${detail.providerId}:${detail.data}:${episode.season ?: 1}:${episode.episode ?: episode.name}"
+    val id = cs3PortedVideoId(detail, episode)
     return Cs3PortedPlaybackRequest(
         providerId = detail.providerId, title = detail.name, contentType = detail.type.nuvioType,
         contentId = id, seasonNumber = episode?.season, episodeNumber = episode?.episode,
         episodeTitle = episode?.name, posterUrl = detail.posterUrl, source = source,
-        initialPositionMs = resumeMs,
+        initialPositionMs = resumeMs, historyUpdatedAtMs = historyUpdatedAtMs,
+        session = Cs3PortedSession(detail) { selected ->
+            when (val result = runtime.resolve(detail, selected)) {
+                is DesktopCs3Result.Success -> result.value
+                is DesktopCs3Result.Failure -> emptyList()
+            }
+        },
     )
 }
 
@@ -211,7 +216,7 @@ internal actual fun Cs3HistoryPlaybackDialog(
             } else {
                 ProviderResolveDialog(runtime, candidate.detail, candidate.episode,
                     if (startFromBeginning) 0L else candidate.positionMs,
-                    onDismiss, onPlay)
+                    onDismiss, onPlay, historyUpdatedAtMs = row.last_watched)
             }
         }
         else -> AlertDialog(
@@ -253,6 +258,7 @@ internal fun ProviderResolveDialog(
     historyPositionMs: Long?,
     onDismiss: () -> Unit,
     onPlay: (Cs3PortedPlaybackRequest) -> Unit,
+    historyUpdatedAtMs: Long? = null,
 ) {
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.nuvio.colors
@@ -300,7 +306,7 @@ internal fun ProviderResolveDialog(
                                 }
                                 if (historyPositionMs != null) {
                                     item {
-                                        Text("From Android history. Confirm the title and episode before playing.")
+                                        Text("From Android history. Confirm the title and episode before playing. Watching the confirmed episode updates its shared progress; alternate editions with mismatched duration stay local.")
                                         Text("Saved position: ${historyPositionMs / 60_000} min ${(historyPositionMs / 1000) % 60} sec")
                                         matchedEpisode?.let { Text(it.name) }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -337,7 +343,7 @@ internal fun ProviderResolveDialog(
                                 }
                                 items(current.sources) { source ->
                                     NuvioPrimaryButton(text = "Play · " + source.name, onClick = {
-                                        onPlay(playbackRequest(activeDetail, current.episode, source, historyPositionMs?.let { resume }))
+                                        onPlay(playbackRequest(runtime, activeDetail, current.episode, source, historyPositionMs?.let { resume }, historyUpdatedAtMs))
                                     })
                                 }
                             }

@@ -231,8 +231,6 @@ internal class NguonCPortSource(
     override val providerId = "nguonc"
     override val historyAliases = setOf("NguonC", "nguonc", "Nguồn C")
 
-    private val detailCache = ConcurrentHashMap<String, JsonObject>()
-
     override suspend fun search(query: String): List<PortedSearch> {
         val encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8)
         val root = providerJson.parseToJsonElement(fetch("https://phim.nguonc.com/api/films/search?keyword=$encoded")).jsonObject
@@ -339,11 +337,8 @@ internal class NguonCPortSource(
     }
 
     private suspend fun fetchDetail(slug: String): JsonObject {
-        detailCache[slug]?.let { return it }
-        val root = providerJson.parseToJsonElement(fetch("https://phim.nguonc.com/api/film/$slug")).jsonObject
-        if (detailCache.size >= 32) detailCache.clear()
-        detailCache[slug] = root
-        return root
+        // Re-read current API detail on every resolve; never reuse cached media links.
+        return providerJson.parseToJsonElement(fetch("https://phim.nguonc.com/api/film/$slug")).jsonObject
     }
 
     private fun resolveMovieType(movie: JsonObject): CloudStreamTvType {

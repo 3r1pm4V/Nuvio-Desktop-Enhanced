@@ -64,12 +64,15 @@ internal data class Cs3PortedPlaybackRequest(
     val posterUrl: String? = null,
     val source: CloudStreamPlaybackSource,
     val initialPositionMs: Long? = null,
+    val session: Cs3PortedSession? = null,
+    val historyUpdatedAtMs: Long? = null,
 ) {
     fun toPlayerLaunch(profileId: Int): PlayerLaunch = PlayerLaunch(
         profileId = profileId,
         title = title,
         sourceUrl = source.url,
         sourceHeaders = source.headers,
+        externalSubtitles = source.subtitles.map { com.nuvio.app.features.streams.StreamSubtitle(it.url, it.language, it.name, it.headers) },
         poster = posterUrl,
         seasonNumber = seasonNumber,
         episodeNumber = episodeNumber,
@@ -79,7 +82,7 @@ internal data class Cs3PortedPlaybackRequest(
         providerAddonId = providerId,
         contentType = contentType,
         videoId = contentId,
-        parentMetaId = contentId,
+        parentMetaId = session?.parentId ?: contentId,
         parentMetaType = contentType,
         initialPositionMs = initialPositionMs?.coerceAtLeast(0L) ?: 0L,
     )
