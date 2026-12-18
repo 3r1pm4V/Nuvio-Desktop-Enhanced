@@ -29,12 +29,30 @@ internal data class SkyCs3Descriptor(
 private fun JsonObject.str(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
 private fun JsonObject.num(key: String) = (get(key) as? JsonPrimitive)?.intOrNull
 private fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-private fun JsonObject.headers() = (get("headers") as? JsonObject).orEmpty().mapNotNull { (key, value) ->
-    val text = (value as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-    if (key.matches(Regex("[A-Za-z0-9-]{1,80}")) && text.length <= 8192 &&
-        text.none { it == '\r' || it == '\n' } &&
-        key.lowercase() !in setOf("host", "content-length", "connection", "transfer-encoding")) key to text else null
-}.toMap()
+private fun JsonObject.headers(): Map<String, String> {
+    val headers = linkedMapOf<String, String>()
+    val names = mutableSetOf<String>()
+    for ((key, value) in (get("headers") as? JsonObject).orEmpty()) {
+        val primitive = value as? JsonPrimitive ?: continue
+        if (!primitive.isString) continue
+        val text = primitive.contentOrNull ?: continue
+        val name = key.lowercase()
+        if (!key.matches(Regex("[A-Za-z0-9-]{1,80}")) || text.isBlank() || text.length > 8192 ||
+            text.any { it.code < 32 && it != '\t' || it.code == 127 } ||
+            name in setOf("host", "content-length", "connection", "transfer-encoding")) continue
+        // HTTP field names are case insensitive. Never emit two variants of one field.
+        if (names.add(name)) headers[key] = text
+    }
+    return headers
+}
+
+/** Preserve explicit source metadata; the separately supplied referer is only a fallback.
+ * No synthesized credentials, user-agent or access-control retry is performed here. */
+internal fun skyCs3SourceHeaders(link: JsonObject): Map<String, String> {
+    val headers = link.headers()
+    if (headers.keys.any { it.equals("Referer", ignoreCase = true) }) return headers
+    return https(link.str("referer"))?.let { headers + ("Referer" to it) } ?: headers
+}
 private fun https(value: String?) = value?.takeIf {
     runCatching { URI(it).let { uri -> uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.rawUserInfo == null } }.getOrDefault(false)
 }
@@ -264,7 +282,7 @@ private class SkyCs3Provider(private val descriptor: SkyCs3Descriptor) : Desktop
             val kind = link.str("type").orEmpty().lowercase()
             if (kind !in setOf("video", "m3u8", "dash", "hls")) return@mapNotNull null
             val referer = https(link.str("referer"))
-            val headers = link.headers() + (referer?.let { mapOf("Referer" to it) } ?: emptyMap())
+            val headers = skyCs3SourceHeaders(link)
             CloudStreamPlaybackSource(link.str("name") ?: descriptor.name, url, link.num("quality"),
                 referer, headers, subtitles, isHls = kind in setOf("m3u8", "hls"), isDash = kind == "dash")
         }
