@@ -59,6 +59,25 @@ class Cs3PrivateHistoryTest {
         assertEquals(2, mergeCs3HistoryItems(emptyList(), listOf(first, second.copy(episode = 4)), false).size)
         assertTrue(mergeCs3HistoryItems(emptyList(), listOf(first, second.copy(completed = true)), false).isEmpty())
     }
+    @Test fun desktopGroupsAcrossProvidersWithoutDroppingOriginalRoutes() {
+        val remote = assertNotNull(Cs3HistoryRow.from(entry())).copy(provider = "NguonC")
+        val native = entry().copy(
+            parentMetaId = "cs3port:kkphim:sample", videoId = "cs3port:kkphim:sample:1:3",
+            providerName = "kkphim", lastUpdatedEpochMs = 3000, lastPositionMs = 4000,
+        )
+        val localCard = native.toContinueWatchingItem()
+        val remoteCard = remote.displayItem()
+        val differentEpisode = remote.copy(episode = 4, episode_key = "f".repeat(64)).displayItem()
+        val other = localCard.copy(parentMetaId = "tt9999999", videoId = "tt9999999:1:3")
+        val grouped = groupCs3ContinueWatching(listOf(remoteCard, localCard, differentEpisode, other), listOf(native), listOf(remote))
+        assertEquals(3, grouped.size)
+        assertEquals(listOf(localCard, remoteCard), grouped.first().members)
+        assertEquals(4000L, grouped.first().representative.resumePositionMs)
+        assertEquals(1000L, remoteCard.resumePositionMs)
+        assertEquals(differentEpisode, grouped[1].representative)
+        assertEquals(other, grouped[2].representative)
+        assertEquals("KKPhim · Windows history", cs3ContinueWatchingSource(localCard, listOf(native), listOf(remote)))
+    }
     @Test fun scopeSeparatesAccountsAndProfiles() {
         assertNotEquals(Cs3HistoryIdentity.scope("a", 1), Cs3HistoryIdentity.scope("a", 2))
         assertNotEquals(Cs3HistoryIdentity.scope("a", 1), Cs3HistoryIdentity.scope("b", 1))

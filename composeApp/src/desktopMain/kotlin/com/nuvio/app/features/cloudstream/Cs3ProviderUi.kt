@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -259,6 +260,7 @@ internal fun ProviderResolveDialog(
     onDismiss: () -> Unit,
     onPlay: (Cs3PortedPlaybackRequest) -> Unit,
     historyUpdatedAtMs: Long? = null,
+    localHistory: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.nuvio.colors
@@ -306,7 +308,7 @@ internal fun ProviderResolveDialog(
                                 }
                                 if (historyPositionMs != null) {
                                     item {
-                                        Text("From Android history. Confirm the title and episode before playing. Watching the confirmed episode updates its shared progress; alternate editions with mismatched duration stay local.")
+                                        Text(if (localHistory) "From Windows history. Confirm the saved episode before playing." else "From Android history. Confirm the title and episode before playing. Watching the confirmed episode updates its shared progress; alternate editions with mismatched duration stay local.")
                                         Text("Saved position: ${historyPositionMs / 60_000} min ${(historyPositionMs / 1000) % 60} sec")
                                         matchedEpisode?.let { Text(it.name) }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -395,6 +397,60 @@ internal fun ProviderResolveDialog(
                 }
             }
         },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = colors.textPrimary) } },
+    )
+}
+
+@Composable
+internal actual fun Cs3PortedHistoryPlaybackDialog(
+    item: ContinueWatchingItem,
+    startFromBeginning: Boolean,
+    onDismiss: () -> Unit,
+    onPlay: (Cs3PortedPlaybackRequest) -> Unit,
+) {
+    val colors = MaterialTheme.nuvio.colors
+    val runtime = remember { sharedDesktopCs3Runtime }
+    val provider = item.parentMetaId.substringAfter(':').substringBefore(':')
+    val rawId = item.parentMetaId.removePrefix("cs3port:" + provider + ":")
+    // Older Windows builds used the episode ID as both parent and video ID.
+    val legacyEpisodeParent = item.parentMetaId == item.videoId && item.parentMetaType == "series"
+    val slug = if (legacyEpisodeParent) rawId.substringBefore(':') else rawId
+    var retry by remember(item) { mutableStateOf(0) }
+    var selection by remember(item, retry) { mutableStateOf<Pair<CloudStreamLoadItem, CloudStreamEpisode?>?>(null) }
+    var error by remember(item, retry) { mutableStateOf<String?>(null) }
+    LaunchedEffect(item, retry) {
+        if (!Cs3HistoryIdentity.isPorted(item.parentMetaId) || !Regex("[A-Za-z0-9_-]{1,300}").matches(slug) ||
+            !DesktopProviderPreferences.enabled(provider)) {
+            error = "Source unavailable or disabled. Search for this title again."
+            return@LaunchedEffect
+        }
+        val type = if (item.parentMetaType == "movie") CloudStreamTvType.Movie else CloudStreamTvType.TvSeries
+        when (val result = runtime.load(CloudStreamSearchItem(provider, slug, item.title, type))) {
+            is DesktopCs3Result.Success -> {
+                val detail = result.value
+                val episode = detail.episodes.singleOrNull { cs3PortedVideoId(detail, it) == item.videoId }
+                val exactParent = cs3PortedTitleId(detail) == item.parentMetaId ||
+                    (legacyEpisodeParent && episode != null && cs3PortedVideoId(detail, episode) == item.parentMetaId)
+                val exact = exactParent &&
+                    detail.type.nuvioType == item.parentMetaType &&
+                    (episode != null || (detail.type.nuvioType == "movie" &&
+                        detail.episodes.isEmpty() && item.videoId == item.parentMetaId))
+                if (exact) selection = detail to episode
+                else error = "Saved episode could not be matched. Your progress is preserved."
+            }
+            is DesktopCs3Result.Failure -> error = result.message
+        }
+    }
+    val ready = selection
+    if (ready != null) {
+        ProviderResolveDialog(runtime, ready.first, ready.second,
+            if (startFromBeginning) 0L else item.resumePositionMs,
+            onDismiss, onPlay, localHistory = true)
+    } else AlertDialog(
+        onDismissRequest = onDismiss, title = { Text(item.title) },
+        containerColor = colors.surfaceDialog, titleContentColor = colors.textPrimary, textContentColor = colors.textPrimary,
+        text = { if (error == null) CircularProgressIndicator() else Text(error.orEmpty()) },
+        dismissButton = { if (error != null) TextButton(onClick = { retry++ }) { Text("Retry", color = colors.textPrimary) } },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = colors.textPrimary) } },
     )
 }

@@ -3,6 +3,17 @@ package com.nuvio.app.features.home
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.cloudstream.Cs3ContinueWatchingGroup
+import com.nuvio.app.features.cloudstream.groupCs3ContinueWatching
+import com.nuvio.app.features.cloudstream.cs3ContinueWatchingSource
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -623,20 +634,69 @@ fun HomeScreen(
         )
     }
     val privateCs3History by Cs3HistorySync.state.collectAsStateWithLifecycle()
-    val continueWatchingItems = remember(nativeContinueWatchingItems, privateCs3History, activeProfileId) {
-        mergeCs3HistoryItems(nativeContinueWatchingItems, privateCs3History.visibleRows(activeProfileId), localPlayable = false)
+    val privateRows = remember(privateCs3History, activeProfileId) { privateCs3History.visibleRows(activeProfileId) }
+    val mergedContinueWatchingItems = remember(nativeContinueWatchingItems, privateRows) {
+        mergeCs3HistoryItems(nativeContinueWatchingItems, privateRows, localPlayable = false)
     }
-    val safeCs3Click: (ContinueWatchingItem) -> Unit = { item ->
-        if (isDesktop && Cs3HistoryIdentity.isDisplay(item.parentMetaId)) {
+    val cs3Groups = remember(mergedContinueWatchingItems, watchProgressUiState.entries, privateRows) {
+        if (isDesktop) groupCs3ContinueWatching(mergedContinueWatchingItems, watchProgressUiState.entries, privateRows)
+        else mergedContinueWatchingItems.map { Cs3ContinueWatchingGroup(listOf(it)) }
+    }
+    val continueWatchingItems = remember(cs3Groups) { cs3Groups.map { it.representative } }
+    var selectedCs3Group by remember(activeProfileId) { mutableStateOf<Pair<String, String>?>(null) }
+    val selectedGroup = cs3Groups.firstOrNull {
+        (it.representative.parentMetaId to it.representative.videoId) == selectedCs3Group
+    }
+    val openHistoryMember: (ContinueWatchingItem) -> Unit = { item ->
+        if (isDesktop && (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isPorted(item.parentMetaId))) {
             onContinueWatchingClick?.invoke(item)
         } else if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId)) {
             NuvioToastController.show("CS3 source unavailable on this device. Your watch progress is preserved.")
         } else onContinueWatchingClick?.invoke(item)
     }
+    val safeCs3Click: (ContinueWatchingItem) -> Unit = { item ->
+        val group = cs3Groups.firstOrNull { it.representative == item }
+        if (group != null && group.members.size > 1) selectedCs3Group = item.parentMetaId to item.videoId
+        else openHistoryMember(item)
+    }
     val safeCs3LongPress: (ContinueWatchingItem) -> Unit = { item ->
-        if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId)) {
+        val group = cs3Groups.firstOrNull { it.representative == item }
+        if (group != null && group.members.size > 1) selectedCs3Group = item.parentMetaId to item.videoId
+        else if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId)) {
             NuvioToastController.show("This CS3 history entry is display-only.")
         } else onContinueWatchingLongPress?.invoke(item)
+    }
+    if (selectedGroup != null && selectedGroup.members.size > 1) {
+        val colors = MaterialTheme.nuvio.colors
+        AlertDialog(
+            onDismissRequest = { selectedCs3Group = null },
+            title = { Text(selectedGroup.representative.title) },
+            containerColor = colors.surfaceDialog, titleContentColor = colors.textPrimary,
+            textContentColor = colors.textPrimary,
+            text = {
+                Column {
+                    Text("Choose a saved source and position.", color = colors.textSecondary)
+                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        items(selectedGroup.members.size) { index ->
+                            val member = selectedGroup.members[index]
+                            val elapsed = member.resumePositionMs / 1000L
+                            val minutes = elapsed / 60
+                            val seconds = elapsed % 60
+                            TextButton(onClick = {
+                                selectedCs3Group = null
+                                openHistoryMember(member)
+                            }) {
+                                Text(cs3ContinueWatchingSource(member, watchProgressUiState.entries, privateRows) +
+                                    " · " + minutes + "m " + seconds + "s", color = colors.textPrimary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedCs3Group = null }) { Text("Close", color = colors.textPrimary) }
+            },
+        )
     }
     val hasContinueWatchingRows = continueWatchingItems.isNotEmpty() || upcomingItems.isNotEmpty()
 

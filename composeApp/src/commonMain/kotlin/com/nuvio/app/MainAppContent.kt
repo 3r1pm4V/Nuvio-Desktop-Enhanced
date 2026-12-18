@@ -127,6 +127,7 @@ import com.nuvio.app.features.cloudstream.Cs3HistoryIdentity
 import com.nuvio.app.features.cloudstream.Cs3HistoryRow
 import com.nuvio.app.features.cloudstream.Cs3HistorySync
 import com.nuvio.app.features.cloudstream.Cs3HistoryPlaybackDialog
+import com.nuvio.app.features.cloudstream.Cs3PortedHistoryPlaybackDialog
 import com.nuvio.app.features.cloudstream.LocalCs3OpenMediaPlayback
 import com.nuvio.app.features.cloudstream.LocalCs3PortedPlayback
 import com.nuvio.app.features.library.LocalLibraryMembershipLookup
@@ -745,6 +746,7 @@ internal fun MainAppContent(
     var lastExternalPlayerLaunch by remember { mutableStateOf<PlayerLaunch?>(null) }
     val activePlaybackProfileId = activeProfileIndex ?: ProfileRepository.activeProfileId
     var pendingCs3History by remember(activePlaybackProfileId) { mutableStateOf<Triple<String, Cs3HistoryRow, Boolean>?>(null) }
+    var pendingPortedHistory by remember(activePlaybackProfileId) { mutableStateOf<Pair<ContinueWatchingItem, Boolean>?>(null) }
     // Queue provider playback at the root rather than navigating from a transient Settings/Search entry.
     var pendingCs3Playback by remember(activePlaybackProfileId) { mutableStateOf<PlayerLaunch?>(null) }
     LaunchedEffect(pendingCs3Playback) {
@@ -1289,7 +1291,7 @@ internal fun MainAppContent(
         }
 
         fun canPlayContinueWatching(item: ContinueWatchingItem): Boolean =
-            Cs3OpenMedia.matches(item.parentMetaId, item.videoId) || item.isCloudLibraryContinueWatchingItem() || playbackAvailability.canPlay(
+            (isDesktop && Cs3HistoryIdentity.isPorted(item.parentMetaId)) || Cs3OpenMedia.matches(item.parentMetaId, item.videoId) || item.isCloudLibraryContinueWatchingItem() || playbackAvailability.canPlay(
                 type = item.parentMetaType,
                 videoId = item.videoId,
                 parentMetaId = item.parentMetaId,
@@ -1298,12 +1300,14 @@ internal fun MainAppContent(
             )
 
         fun canSelectContinueWatchingStreams(item: ContinueWatchingItem): Boolean =
-            !Cs3OpenMedia.matches(item.parentMetaId, item.videoId) && !item.isCloudLibraryContinueWatchingItem() &&
+            !Cs3HistoryIdentity.isPorted(item.parentMetaId) && !Cs3OpenMedia.matches(item.parentMetaId, item.videoId) && !item.isCloudLibraryContinueWatchingItem() &&
                 playbackAvailability.canStream(item.parentMetaType, item.videoId)
 
         val openContinueWatching: (ContinueWatchingItem, Boolean, Boolean) -> Unit = { item, manualSelection, startFromBeginning ->
             resumePromptItem = null
-            if (isDesktop && Cs3HistoryIdentity.isDisplay(item.parentMetaId)) {
+            if (isDesktop && Cs3HistoryIdentity.isPorted(item.parentMetaId)) {
+                pendingPortedHistory = item to startFromBeginning
+            } else if (isDesktop && Cs3HistoryIdentity.isDisplay(item.parentMetaId)) {
                 val state = Cs3HistorySync.state.value
                 val scope = state.scopeKey
                 val row = state.visibleRows(activePlaybackProfileId).singleOrNull {
@@ -1379,7 +1383,7 @@ internal fun MainAppContent(
 
         val onContinueWatchingClick: (ContinueWatchingItem) -> Unit = { item ->
             if (
-                !Cs3HistoryIdentity.isDisplay(item.parentMetaId) &&
+                !Cs3HistoryIdentity.isDisplay(item.parentMetaId) && !Cs3HistoryIdentity.isPorted(item.parentMetaId) &&
                 !Cs3OpenMedia.matches(item.parentMetaId, item.videoId) &&
                 !item.isCloudLibraryContinueWatchingItem() &&
                 continueWatchingPreferencesUiState.clickAction.opensDetails(item)
@@ -1488,6 +1492,16 @@ internal fun MainAppContent(
                     LocalCs3OpenMediaPlayback provides ::openCs3OpenMedia,
                     LocalCs3PortedPlayback provides ::openCs3PortedMedia,
                 ) {
+                pendingPortedHistory?.let { (item, startFromBeginning) ->
+                    Cs3PortedHistoryPlaybackDialog(
+                        item = item, startFromBeginning = startFromBeginning,
+                        onDismiss = { pendingPortedHistory = null },
+                        onPlay = { request ->
+                            pendingPortedHistory = null
+                            openCs3PortedMedia(request)
+                        },
+                    )
+                }
                 pendingCs3History?.let { (scope, row, startFromBeginning) ->
                     Cs3HistoryPlaybackDialog(
                         row = row,
