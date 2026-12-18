@@ -184,8 +184,8 @@ internal fun mergeCs3HistoryItems(
 }
 
 
-// Visual grouping only: no history records are merged or removed. Title-only
-// matches are ambiguous (e.g. remakes), so every member remains selectable.
+// UI projection only. Keep separate providers and ambiguous editions selectable;
+// collapse matching provider/episode copies without changing stored histories.
 internal data class Cs3ContinueWatchingGroup(val members: List<ContinueWatchingItem>) {
     val representative: ContinueWatchingItem get() = members.first()
 }
@@ -211,17 +211,33 @@ internal fun groupCs3ContinueWatching(
         val key: Any = if (canGroup) listOf(title, item.parentMetaType, item.seasonNumber, item.episodeNumber) else index
         groups.getOrPut(key) { mutableListOf() }.add(item)
     }
+    fun timestamp(item: ContinueWatchingItem): Long {
+        val key = item.parentMetaId to item.videoId
+        return remoteTimes[key] ?: localTimes[key] ?: 0L
+    }
     return groups.values.map { members ->
-        Cs3ContinueWatchingGroup(members.sortedByDescending {
-            val key = it.parentMetaId to it.videoId
-            remoteTimes[key] ?: localTimes[key] ?: 0L
-        })
+        val sorted = members.sortedWith(compareByDescending<ContinueWatchingItem> { timestamp(it) }
+            .thenBy { Cs3HistoryIdentity.isDisplay(it.parentMetaId) })
+        val chosen = mutableListOf<ContinueWatchingItem>()
+        for (item in sorted) {
+            val provider = cs3ContinueWatchingProvider(item, entries, rows)
+            val duplicate = provider != null && chosen.any { prior ->
+                val sameProvider = cs3ContinueWatchingProvider(prior, entries, rows) == provider
+                val a = prior.durationMs
+                val b = item.durationMs
+                val compatibleDuration = a > 0L && b > 0L &&
+                    kotlin.math.abs(a - b) <= (minOf(a, b) / 20).coerceIn(15_000L, 90_000L)
+                sameProvider && compatibleDuration
+            }
+            if (!duplicate) chosen.add(item)
+        }
+        Cs3ContinueWatchingGroup(chosen)
     }
 }
 
-internal fun cs3ContinueWatchingSource(
+private fun cs3ContinueWatchingProvider(
     item: ContinueWatchingItem, entries: List<WatchProgressEntry>, rows: List<Cs3HistoryRow>,
-): String {
+): String? {
     val provider = when {
         Cs3HistoryIdentity.isDisplay(item.parentMetaId) -> rows.firstOrNull {
             "cs3history:" + it.title_key == item.parentMetaId && "cs3history:" + it.episode_key == item.videoId
@@ -229,9 +245,19 @@ internal fun cs3ContinueWatchingSource(
         Cs3HistoryIdentity.isPorted(item.parentMetaId) -> item.parentMetaId.substringAfter(':').substringBefore(':')
         else -> entries.firstOrNull { it.parentMetaId == item.parentMetaId && it.videoId == item.videoId }?.providerName
     }
-    val label = when (provider?.lowercase()) {
+    return when (val normalized = provider?.trim()?.lowercase()?.replace(Regex("\\s+"), " ")) {
+        "kkphim", "kk phim" -> "kkphim"
+        "nguonc", "nguồn c", "nguon c" -> "nguonc"
+        else -> normalized?.takeIf { it.isNotBlank() }
+    }
+}
+
+internal fun cs3ContinueWatchingSource(
+    item: ContinueWatchingItem, entries: List<WatchProgressEntry>, rows: List<Cs3HistoryRow>,
+): String {
+    val label = when (val provider = cs3ContinueWatchingProvider(item, entries, rows)) {
         "kkphim" -> "KKPhim"
-        "nguonc", "nguồn c" -> "NguonC"
+        "nguonc" -> "NguonC"
         else -> provider ?: "CS3"
     }
     val origin = if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId))

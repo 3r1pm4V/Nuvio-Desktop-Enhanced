@@ -78,6 +78,26 @@ class Cs3PrivateHistoryTest {
         assertEquals(other, grouped[2].representative)
         assertEquals("KKPhim · Windows history", cs3ContinueWatchingSource(localCard, listOf(native), listOf(remote)))
     }
+    @Test fun sameProviderCloudAndLocalCopiesShowOnlyLatestCompatiblePosition() {
+        val old = assertNotNull(Cs3HistoryRow.from(entry())).copy(provider = "KKPhim",
+            duration_ms = 2_600_000L, position_ms = 15_000L, last_watched = 1000L)
+        val recent = old.copy(title_key = "c".repeat(64), episode_key = "d".repeat(64),
+            position_ms = 776_000L, last_watched = 3000L)
+        val alternate = old.copy(title_key = "e".repeat(64), episode_key = "f".repeat(64),
+            provider = "NguonC", position_ms = 492_000L, last_watched = 2000L)
+        val native = entry().copy(providerName = "kkphim", durationMs = 2_600_000L,
+            lastPositionMs = 776_000L, lastUpdatedEpochMs = 3000L)
+        val differentEdition = old.copy(title_key = "1".repeat(64), episode_key = "2".repeat(64),
+            duration_ms = 5_200_000L)
+        val rows = listOf(old, recent, alternate, differentEdition)
+        val group = groupCs3ContinueWatching(rows.map { it.displayItem() } + native.toContinueWatchingItem(),
+            listOf(native), rows).single()
+        assertEquals(3, group.members.size)
+        assertEquals(776_000L, group.representative.resumePositionMs)
+        assertEquals(native.videoId, group.representative.videoId)
+        assertTrue(group.members.any { it.durationMs == 5_200_000L })
+        assertTrue(group.members.any { it.resumePositionMs == 492_000L })
+    }
     @Test fun scopeSeparatesAccountsAndProfiles() {
         assertNotEquals(Cs3HistoryIdentity.scope("a", 1), Cs3HistoryIdentity.scope("a", 2))
         assertNotEquals(Cs3HistoryIdentity.scope("a", 1), Cs3HistoryIdentity.scope("b", 1))
