@@ -19,8 +19,11 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.*
 
 @Serializable
-internal data class SkyCs3Descriptor(val hash: String, val name: String) {
-    val id get() = "sky-" + sha256Hex((hash + ":" + name).encodeToByteArray()).take(32)
+internal data class SkyCs3Descriptor(
+    val hash: String, val name: String,
+    val catalogId: String? = null, val catalogVersion: Int? = null,
+) {
+    val id get() = "sky-" + sha256Hex(((catalogId ?: hash) + ":" + name).encodeToByteArray()).take(32)
 }
 
 private fun JsonObject.str(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
@@ -86,15 +89,33 @@ internal object SkyCs3Registry {
         existing?.close()
         return SkyCs3Process(File(dir, "data")).also { child = it }
     }
-    suspend fun install(file: File): Int = withContext(Dispatchers.IO) {
+    fun catalogKey(id: String) = sha256Hex(id.encodeToByteArray())
+
+    suspend fun install(
+        file: File, catalogId: String? = null, catalogVersion: Int? = null,
+        expectedScope: String? = null,
+    ): Int = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val dir = folder()
             val active = scope
+            require(expectedScope == null || expectedScope == active) { "Active profile changed." }
+            require((catalogId == null) == (catalogVersion == null))
+            require(catalogId == null || hashPattern.matches(catalogId))
             require(file.extension.equals("cs3", true) && file.isFile && file.length() in 1..33_554_432)
             val bytes = file.readBytes()
             require(bytes.size <= 33_554_432)
             val hash = sha256Hex(bytes)
             val target = packageFile(dir, hash)
+            val previous = providers.value
+            if (catalogId == null && previous.any { it.hash == hash && it.catalogId != null }) {
+                return@synchronized previous.count { it.hash == hash }
+            }
+            require(catalogId == null || previous.none { it.hash == hash && it.catalogId != null && it.catalogId != catalogId }) {
+                "This package is already associated with a different catalog entry."
+            }
+            if (catalogId != null && previous.any { it.catalogId == catalogId && it.hash != hash }) {
+                child?.close(); child = null
+            }
             target.writeBytes(bytes)
             try {
                 ZipFile(target).use { zip ->
@@ -104,12 +125,15 @@ internal object SkyCs3Registry {
                 require(active == currentScope())
                 val entries = loaded.rows("providers").mapNotNull {
                     it.str("name")?.trim()?.takeIf { name -> name.isNotBlank() && name.length <= 120 }
-                        ?.let { name -> SkyCs3Descriptor(hash, name) }
+                        ?.let { name -> SkyCs3Descriptor(hash, name, catalogId, catalogVersion) }
                 }.distinct()
                 require(entries.isNotEmpty())
-                val merged = (providers.value.filterNot { it.hash == hash } + entries).distinct()
+                val merged = (previous.filterNot { it.hash == hash || (catalogId != null && it.catalogId == catalogId) } + entries).distinct()
                 require(merged.size <= 200)
                 persist(dir, merged)
+                if (catalogId != null && previous.any { it.catalogId == catalogId && it.hash != hash }) SkyCs3Payloads.clear()
+                previous.map { it.hash }.distinct().filter { old -> merged.none { it.hash == old } }
+                    .forEach { old -> packageFile(dir, old).delete() }
                 entries.size
             } catch (e: Exception) {
                 child?.close(); child = null

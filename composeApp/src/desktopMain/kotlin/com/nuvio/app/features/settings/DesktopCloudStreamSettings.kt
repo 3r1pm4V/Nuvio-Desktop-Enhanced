@@ -17,6 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import com.nuvio.app.features.cloudstream.SkyCs3Registry
 import com.nuvio.app.features.cloudstream.SkyCs3Descriptor
+import com.nuvio.app.features.cloudstream.DesktopCs3CatalogInstaller
+import com.nuvio.app.features.cloudstream.CloudStreamPluginMetadata
+import com.nuvio.app.features.cloudstream.Cs3HistoryIdentity
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 import java.io.File
@@ -50,7 +53,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
-/** Metadata-only desktop catalog; JS plugins continue to use their existing settings. */
+/** Explicitly trusted CS3 installation; JS plugins use their existing settings. */
 @Composable
 internal fun DesktopCloudStreamSettings(modifier: Modifier = Modifier) {
     val auth by AuthRepository.state.collectAsStateWithLifecycle()
@@ -83,6 +86,11 @@ private fun ScopedCatalogSettings(userId: String, profileIndex: Int) {
     var url by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(setOf<String>()) }
     var remove by remember { mutableStateOf<CatalogRepoRow?>(null) }
+    val installed by SkyCs3Registry.providers.collectAsState()
+    var packageBusy by remember { mutableStateOf(false) }
+    var packageStatus by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf<CloudStreamPluginMetadata?>(null) }
+    val expectedScope = remember(userId, profileIndex) { Cs3HistoryIdentity.scope(userId, profileIndex) }
 
     LaunchedEffect(manager) {
         manager.initialize()
@@ -92,7 +100,7 @@ private fun ScopedCatalogSettings(userId: String, profileIndex: Int) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Repository catalog", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Browse repository metadata. To run a trusted CS3 package on Windows, import it above. This catalog is separate from Nuvio JavaScript plugins.",
+                "Open a repository and install trusted plugins directly. Installing executes third-party code with your Windows user permissions. This catalog is separate from Nuvio JavaScript plugins.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -136,6 +144,8 @@ private fun ScopedCatalogSettings(userId: String, profileIndex: Int) {
                 )
             }
             state.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (packageBusy) Text("Working on plugin…")
+            if (packageStatus.isNotBlank()) Text(packageStatus, style = MaterialTheme.typography.bodyMedium)
         }
     }
     if (state.ready && state.saved.repos.isEmpty()) {
@@ -146,7 +156,28 @@ private fun ScopedCatalogSettings(userId: String, profileIndex: Int) {
             RepoCard(
                 repo = repo,
                 expanded = repo.sourceUrl in expanded,
-                busy = state.busy,
+                busy = state.busy || packageBusy,
+                installed = installed,
+                installPlugin = { row ->
+                    packageBusy = true
+                    packageStatus = ""
+                    scope.launch {
+                        try {
+                            pending = DesktopCs3CatalogInstaller.prepare(repo, row)
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { packageStatus = "Could not prepare plugin. Refresh the repository and retry." }
+                        finally { packageBusy = false }
+                    }
+                },
+                removePlugin = { descriptor ->
+                    packageBusy = true
+                    scope.launch {
+                        try { SkyCs3Registry.remove(descriptor); packageStatus = "Plugin removed." }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { packageStatus = "Could not remove plugin." }
+                        finally { packageBusy = false }
+                    }
+                },
                 toggle = {
                     expanded = if (repo.sourceUrl in expanded) expanded - repo.sourceUrl else expanded + repo.sourceUrl
                 },
@@ -155,11 +186,41 @@ private fun ScopedCatalogSettings(userId: String, profileIndex: Int) {
             )
         }
     }
+    pending?.let { metadata ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("Trust & install " + metadata.name.take(150) + "?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Version ${metadata.version} · ${DesktopCs3CatalogInstaller.displayOrigin(metadata)}")
+                    Text(if (metadata.fileHash != null) "The package SHA-256 will be checked." else
+                        "No SHA-256 is declared. Package integrity cannot be independently checked against the catalog.")
+                    Text("This plugin executes code with your Windows user permissions, not in a security sandbox. Continue only if you trust its developer and have permission to use its sources.")
+                }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    pending = null
+                    packageBusy = true
+                    packageStatus = ""
+                    scope.launch {
+                        try {
+                            val count = DesktopCs3CatalogInstaller.install(metadata, expectedScope)
+                            packageStatus = "Installed $count provider(s). Enable them in Search."
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { packageStatus = "Install failed. The package may be invalid, unavailable or incompatible." }
+                        finally { packageBusy = false }
+                    }
+                }) { Text("Trust & install") }
+            },
+        )
+    }
     remove?.let { repo ->
         AlertDialog(
             onDismissRequest = { remove = null },
             title = { Text("Remove CS3 repository?") },
-            text = { Text(repo.name) },
+            text = { Text(repo.name + "\nInstalled plugins remain available until you remove them in CS3 Windows runtime.") },
             confirmButton = {
                 TextButton(onClick = {
                     remove = null
@@ -176,6 +237,9 @@ private fun RepoCard(
     repo: CatalogRepoRow,
     expanded: Boolean,
     busy: Boolean,
+    installed: List<SkyCs3Descriptor>,
+    installPlugin: (CatalogPluginRow) -> Unit,
+    removePlugin: (SkyCs3Descriptor) -> Unit,
     toggle: () -> Unit,
     refresh: () -> Unit,
     remove: () -> Unit,
@@ -195,7 +259,7 @@ private fun RepoCard(
                 CatalogIcon(repo.iconUrl, repo.name)
                 Column(Modifier.weight(1f)) {
                     Text(repo.name, style = MaterialTheme.typography.titleMedium)
-                    Text("${repo.plugins.size} plugins · metadata only", style = MaterialTheme.typography.bodySmall)
+                    Text("${repo.plugins.size} plugins", style = MaterialTheme.typography.bodySmall)
                     Text(
                         repo.sourceUrl, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -219,7 +283,8 @@ private fun RepoCard(
                 filtered.take(limit).forEach { row ->
                     key(row.id) {
                         HorizontalDivider()
-                        PluginMetadataRow(row)
+                        val descriptor = installed.firstOrNull { it.catalogId == SkyCs3Registry.catalogKey(row.id) }
+                        PluginMetadataRow(row, descriptor, busy, { installPlugin(row) }, { descriptor?.let(removePlugin) })
                     }
                 }
                 if (filtered.size > limit) {
@@ -231,7 +296,8 @@ private fun RepoCard(
 }
 
 @Composable
-private fun PluginMetadataRow(row: CatalogPluginRow) {
+private fun PluginMetadataRow(row: CatalogPluginRow, installed: SkyCs3Descriptor?, busy: Boolean,
+    install: () -> Unit, remove: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         CatalogIcon(row.iconUrl, row.name)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -242,10 +308,21 @@ private fun PluginMetadataRow(row: CatalogPluginRow) {
             row.description?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall) }
             Text(
-                "Catalog metadata · " + if (row.hasSha256) "SHA-256 declared" else "No SHA-256 declared",
+                (if (installed != null) "Installed v${installed.catalogVersion} · " else "") +
+                    if (row.hasSha256) "SHA-256 declared" else "No SHA-256 declared",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (installed == null || row.version > (installed.catalogVersion ?: -1)) {
+                    TextButton(onClick = install, enabled = !busy && row.status != "Down") {
+                        Text(if (installed == null) "Install" else "Update")
+                    }
+                }
+                if (installed != null) {
+                    TextButton(onClick = remove, enabled = !busy) { Text("Uninstall") }
+                }
+            }
         }
     }
 }
