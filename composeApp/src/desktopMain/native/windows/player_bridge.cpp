@@ -23,6 +23,8 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <regex>
+#include <filesystem>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -3258,4 +3260,189 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setSubtitleAppeara
         shadowOffset,
         shadowBlur
     );
+}
+
+
+// Provider media lives in a separate, unprivileged WebView2. Never reuse the
+// local controls WebView or expose native player messages to remote content.
+namespace {
+std::atomic<bool> gProviderEmbedOpen{false};
+constexpr wchar_t kProviderWindowClass[] = L"NuvioIsolatedProviderWindow";
+constexpr UINT_PTR kProviderInitTimer = 1;
+
+struct ProviderWindow {
+    HWND hwnd = nullptr;
+    bool closed = false;
+    bool loaded = false;
+    std::wstring url;
+    ComPtr<ICoreWebView2Environment> environment;
+    ComPtr<ICoreWebView2Controller> controller;
+    ComPtr<ICoreWebView2> view;
+    void fail() {
+        if (!closed && hwnd) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
+    void resize() {
+        if (controller && hwnd) {
+            RECT bounds{};
+            GetClientRect(hwnd, &bounds);
+            controller->put_Bounds(bounds);
+        }
+    }
+};
+
+LRESULT CALLBACK providerWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == WM_NCCREATE) {
+        auto create = reinterpret_cast<CREATESTRUCTW*>(lparam);
+        auto state = static_cast<ProviderWindow*>(create->lpCreateParams);
+        state->hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+    }
+    auto state = reinterpret_cast<ProviderWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (state) {
+        if (msg == WM_SIZE) state->resize();
+        if (msg == WM_TIMER && wparam == kProviderInitTimer) {
+            state->fail();
+            return 0;
+        }
+        if (msg == WM_DESTROY) {
+            state->closed = true;
+            KillTimer(hwnd, kProviderInitTimer);
+            PostQuitMessage(0);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+HRESULT configureProviderView(const std::shared_ptr<ProviderWindow>& state) {
+    HRESULT hr = state->controller->get_CoreWebView2(&state->view);
+    if (FAILED(hr) || !state->view) return E_FAIL;
+    ComPtr<ICoreWebView2Settings> settings;
+    if (FAILED(state->view->get_Settings(&settings)) || !settings ||
+        FAILED(settings->put_AreHostObjectsAllowed(FALSE)) ||
+        FAILED(settings->put_IsWebMessageEnabled(FALSE)) ||
+        FAILED(settings->put_AreDevToolsEnabled(FALSE)) ||
+        FAILED(settings->put_AreDefaultContextMenusEnabled(FALSE))) return E_FAIL;
+
+    EventRegistrationToken token{};
+    std::weak_ptr<ProviderWindow> weak = state;
+    if (FAILED(state->view->add_NavigationStarting(
+        Callback<ICoreWebView2NavigationStartingEventHandler>(
+            [weak](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                auto s = weak.lock();
+                LPWSTR uri = nullptr;
+                bool allowed = s && !s->closed && SUCCEEDED(args->get_Uri(&uri)) &&
+                    uri && s->url == uri;
+                CoTaskMemFree(uri);
+                return args->put_Cancel(allowed ? FALSE : TRUE);
+            }).Get(), &token))) return E_FAIL;
+    if (FAILED(state->view->add_NewWindowRequested(
+        Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+            [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+                return args->put_Handled(TRUE);
+            }).Get(), &token))) return E_FAIL;
+    if (FAILED(state->view->add_PermissionRequested(
+        Callback<ICoreWebView2PermissionRequestedEventHandler>(
+            [](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* args) -> HRESULT {
+                return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+            }).Get(), &token))) return E_FAIL;
+    ComPtr<ICoreWebView2_4> view4;
+    if (FAILED(state->view.As(&view4)) || FAILED(view4->add_DownloadStarting(
+        Callback<ICoreWebView2DownloadStartingEventHandler>(
+            [](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* args) -> HRESULT {
+                args->put_Handled(TRUE);
+                return args->put_Cancel(TRUE);
+            }).Get(), &token))) return E_FAIL;
+    if (FAILED(state->view->add_NavigationCompleted(
+        Callback<ICoreWebView2NavigationCompletedEventHandler>(
+            [weak](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
+                auto s = weak.lock();
+                if (!s || s->closed) return S_OK;
+                BOOL success = FALSE;
+                if (SUCCEEDED(args->get_IsSuccess(&success)) && success) {
+                    s->loaded = true;
+                    KillTimer(s->hwnd, kProviderInitTimer);
+                } else if (!s->loaded) s->fail();
+                return S_OK;
+            }).Get(), &token))) return E_FAIL;
+    state->resize();
+    if (FAILED(state->controller->put_IsVisible(TRUE))) return E_FAIL;
+    return state->view->Navigate(state->url.c_str());
+}
+
+bool runProviderWindow(const std::wstring& url) {
+    if (FAILED(OleInitialize(nullptr))) return false;
+    struct OleGuard { ~OleGuard() { OleUninitialize(); } } ole;
+    GUID guid{};
+    if (FAILED(CoCreateGuid(&guid))) return false;
+    wchar_t guidText[40]{};
+    if (!StringFromGUID2(guid, guidText, 40)) return false;
+    const auto profile = localAppDataDirectory(L"ProviderWebView2") + L"\\" + guidText;
+    struct ProfileGuard {
+        std::wstring path;
+        ~ProfileGuard() { try { std::error_code ec; std::filesystem::remove_all(path, ec); } catch (...) {} }
+    } cleanup{profile};
+    auto state = std::make_shared<ProviderWindow>();
+    state->url = url;
+    WNDCLASSW cls{};
+    cls.lpfnWndProc = providerWindowProc;
+    cls.hInstance = gModule;
+    cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    cls.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    cls.lpszClassName = kProviderWindowClass;
+    if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+    HWND hwnd = CreateWindowExW(0, kProviderWindowClass, L"Nuvio - Provider embedded player",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1024, 640, nullptr, nullptr, gModule, state.get());
+    if (!hwnd) return false;
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
+    if (!SetTimer(hwnd, kProviderInitTimer, 30000, nullptr)) state->fail();
+    std::weak_ptr<ProviderWindow> weak = state;
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, profile.c_str(), nullptr,
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+            [weak](HRESULT result, ICoreWebView2Environment* environment) -> HRESULT {
+                auto s = weak.lock();
+                if (!s || s->closed) return S_OK;
+                if (FAILED(result) || !environment) { s->fail(); return S_OK; }
+                s->environment = environment;
+                HRESULT create = environment->CreateCoreWebView2Controller(s->hwnd,
+                    Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                        [weak](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
+                            auto s = weak.lock();
+                            if (!s || s->closed) { if (controller) controller->Close(); return S_OK; }
+                            if (FAILED(result) || !controller) { s->fail(); return S_OK; }
+                            s->controller = controller;
+                            if (FAILED(configureProviderView(s))) s->fail();
+                            return S_OK;
+                        }).Get());
+                if (FAILED(create)) s->fail();
+                return S_OK;
+            }).Get());
+    if (FAILED(hr)) state->fail();
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (!state->closed) DestroyWindow(hwnd);
+    state->closed = true;
+    if (state->controller) state->controller->Close();
+    return state->loaded;
+}
+} // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_openProviderEmbed(
+    JNIEnv* env, jobject, jstring urlValue) {
+    if (!urlValue) return JNI_FALSE;
+    bool opened = false;
+    try {
+        const auto url = toWide(jstringToUtf8(env, urlValue));
+        static const std::wregex allowed(LR"(https://embed[0-9]{1,3}\.streamc\.xyz/embed\.php\?hash=[a-fA-F0-9]{32})");
+        if (!std::regex_match(url, allowed) || gProviderEmbedOpen.exchange(true)) return JNI_FALSE;
+        struct OpenGuard { ~OpenGuard() { gProviderEmbedOpen.store(false); } } guard;
+        std::thread worker([&]() { try { opened = runProviderWindow(url); } catch (...) {} });
+        worker.join();
+    } catch (...) { return JNI_FALSE; }
+    return opened ? JNI_TRUE : JNI_FALSE;
 }

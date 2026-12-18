@@ -30,7 +30,7 @@ internal interface DesktopCs3Provider {
 
 internal sealed interface DesktopCs3Result<out T> {
     data class Success<T>(val value: T) : DesktopCs3Result<T>
-    data class Failure(val message: String) : DesktopCs3Result<Nothing>
+    data class Failure(val message: String, val embedChoices: List<DesktopCs3EmbedChoice> = emptyList()) : DesktopCs3Result<Nothing>
 }
 
 internal class DesktopCs3Runtime(
@@ -114,7 +114,8 @@ internal class DesktopCs3Runtime(
                 }
             } ?: DesktopCs3Result.Failure("Provider timed out.")
         } catch (unavailable: NguonCSourceUnavailable) {
-            DesktopCs3Result.Failure(unavailable.issue.message)
+            DesktopCs3Result.Failure(unavailable.issue.message,
+                if (providerId == "nguonc") unavailable.embedChoices.filter { isAllowedStreamCEmbed(it.url) } else emptyList())
         } catch (_: NoDirectCs3Source) {
             DesktopCs3Result.Failure("No supported direct HTTPS playback source for this episode. Embed-only sources are not supported.")
         } catch (cancelled: CancellationException) {

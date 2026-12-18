@@ -331,4 +331,27 @@ class DesktopCs3VietnamProvidersTest {
         assertNull(nguonCOfficialTitlePage("nguonc", "https://example.invalid/"))
         assertNull(nguonCOfficialTitlePage("nguonc", "slug?secret=x"))
     }
+    @Test
+    fun nguonCEmbedChoiceIsSeparateAndBoundToSelectedEpisode() = runTest {
+        val embedUrl = "https://embed11.streamc.xyz/embed.php?hash=" + "a".repeat(32)
+        var json = nguonCSeriesDetailJson.replace("https://embed.example.invalid/2", embedUrl)
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(NguonCPortSource { json })),
+            StandardTestDispatcher(testScheduler))
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(
+            runtime.load(CloudStreamSearchItem("nguonc", "dao-hai-tac", "Sample", CloudStreamTvType.TvSeries))).value
+        assertIs<DesktopCs3Result.Success<List<CloudStreamPlaybackSource>>>(runtime.resolve(detail, detail.episodes[0]))
+        val embed = assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, detail.episodes[1]))
+        assertEquals(NguonCSourceIssue.EmbedOnly.message, embed.message)
+        assertEquals(embedUrl, embed.embedChoices.single().url)
+        for (invalid in listOf(embedUrl + "&extra=1", embedUrl.replace("streamc.xyz", "streamc.xyz.invalid"),
+            embedUrl.replace("https:", "http:"), embedUrl + "#fragment")) {
+            assertTrue(!isAllowedStreamCEmbed(invalid))
+            json = nguonCSeriesDetailJson.replace("https://embed.example.invalid/2", invalid)
+            assertTrue(assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, detail.episodes[1])).embedChoices.isEmpty())
+        }
+        json = nguonCSeriesDetailJson.replace("https://embed.example.invalid/2", embedUrl)
+            .replace("\"tap-1\"", "\"tap-2\"")
+        assertTrue(assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, detail.episodes[1])).embedChoices.isEmpty())
+    }
+
 }

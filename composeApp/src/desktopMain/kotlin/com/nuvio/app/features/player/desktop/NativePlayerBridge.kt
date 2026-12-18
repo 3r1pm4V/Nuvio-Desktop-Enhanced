@@ -54,6 +54,9 @@ internal object NativePlayerBridge {
      */
     external fun initGtkEarly(): Boolean
 
+    /** Windows only; blocks until the isolated provider window closes. */
+    external fun openProviderEmbed(url: String): Boolean
+
     external fun create(
         hostViewPtr: Long,
         sourceUrl: String,

@@ -42,6 +42,10 @@ import com.nuvio.app.core.ui.LocalScreenActive
 import com.nuvio.app.core.ui.NuvioAsyncImage
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.player.desktop.DesktopHostOs
+import com.nuvio.app.features.player.desktop.NativePlayerBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -239,7 +243,7 @@ internal sealed interface DesktopCs3PlaybackStep {
     data object ChooseEpisode : DesktopCs3PlaybackStep
     data class Resolving(val episode: CloudStreamEpisode?) : DesktopCs3PlaybackStep
     data class Ready(val episode: CloudStreamEpisode?, val sources: List<CloudStreamPlaybackSource>) : DesktopCs3PlaybackStep
-    data class Failed(val episode: CloudStreamEpisode?, val message: String) : DesktopCs3PlaybackStep
+    data class Failed(val episode: CloudStreamEpisode?, val message: String, val embedChoices: List<DesktopCs3EmbedChoice> = emptyList()) : DesktopCs3PlaybackStep
 }
 
 internal fun resolvedPlaybackStep(
@@ -249,7 +253,7 @@ internal fun resolvedPlaybackStep(
     is DesktopCs3Result.Success -> if (result.value.isNotEmpty()) {
         DesktopCs3PlaybackStep.Ready(episode, result.value)
     } else DesktopCs3PlaybackStep.Failed(episode, "No supported playback source.")
-    is DesktopCs3Result.Failure -> DesktopCs3PlaybackStep.Failed(episode, result.message)
+    is DesktopCs3Result.Failure -> DesktopCs3PlaybackStep.Failed(episode, result.message, result.embedChoices)
 }
 
 @Composable
@@ -275,8 +279,11 @@ internal fun ProviderResolveDialog(
     var alternativeMessage by remember(detail) { mutableStateOf("") }
     val uriHandler = LocalUriHandler.current
     var browserMessage by remember(detail) { mutableStateOf("") }
+    var embedOpen by remember(detail) { mutableStateOf(false) }
+    var embedMessage by remember(detail) { mutableStateOf("") }
     fun resolve(episode: CloudStreamEpisode?) {
-        if (step is DesktopCs3PlaybackStep.Resolving || findingAlternative) return
+        if (step is DesktopCs3PlaybackStep.Resolving || findingAlternative || embedOpen) return
+        embedMessage = ""
         alternative = null
         alternativeMessage = ""
         browserMessage = ""
@@ -288,7 +295,7 @@ internal fun ProviderResolveDialog(
     }
     val current = step
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!embedOpen) onDismiss() },
         containerColor = colors.surfaceDialog,
         titleContentColor = colors.textPrimary,
         textContentColor = colors.textPrimary,
@@ -356,6 +363,30 @@ internal fun ProviderResolveDialog(
                             is DesktopCs3PlaybackStep.Failed -> item {
                                 Text(current.episode?.name ?: "Movie", style = MaterialTheme.typography.titleMedium)
                                 Text(current.message, color = colors.textPrimary)
+                                if (DesktopHostOs.current == DesktopHostOs.WINDOWS && current.embedChoices.isNotEmpty()) {
+                                    Text("Open the provider player in a separate window. Seek manually; embedded progress is not synced.", color = colors.textSecondary)
+                                    if (resume > 0) Text("Saved position: ${resume / 60_000}m ${(resume / 1000) % 60}s", color = colors.textSecondary)
+                                    if (embedOpen) Text("Provider player open…", color = colors.textSecondary)
+                                    else if (!findingAlternative) current.embedChoices.forEach { choice ->
+                                        NuvioPrimaryButton(text = "Play embedded · " + choice.name, onClick = {
+                                            embedOpen = true
+                                            embedMessage = ""
+                                            scope.launch {
+                                                try {
+                                                    val opened = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            NativePlayerBridge.ensureLoaded()
+                                                            NativePlayerBridge.openProviderEmbed(choice.url)
+                                                        }.getOrDefault(false)
+                                                    }
+                                                    embedMessage = if (opened) "Provider window closed." else "Could not open the embedded player. Check WebView2 or try the provider website."
+                                                } finally { embedOpen = false }
+                                            }
+                                        })
+                                    }
+                                    if (embedMessage.isNotBlank()) Text(embedMessage, color = colors.textSecondary)
+                                }
+                                if (!embedOpen) {
                                 NuvioPrimaryButton(text = "Retry", onClick = { resolve(current.episode) })
                                 val officialPage = nguonCOfficialTitlePage(activeDetail.providerId, activeDetail.data)
                                 if (officialPage != null && current.message in setOf(
@@ -394,6 +425,7 @@ internal fun ProviderResolveDialog(
                                         resolve(candidateEpisode)
                                     })
                                 }
+                                }
                             }
                         }
                     }
@@ -402,7 +434,7 @@ internal fun ProviderResolveDialog(
         },
         dismissButton = {
             if (current !is DesktopCs3PlaybackStep.ChooseEpisode && current !is DesktopCs3PlaybackStep.Resolving) {
-                TextButton(enabled = !findingAlternative, onClick = {
+                TextButton(enabled = !findingAlternative && !embedOpen, onClick = {
                     activeDetail = detail
                     alternative = null
                     alternativeMessage = ""
@@ -412,7 +444,7 @@ internal fun ProviderResolveDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = colors.textPrimary) } },
+        confirmButton = { TextButton(enabled = !embedOpen, onClick = onDismiss) { Text("Close", color = colors.textPrimary) } },
     )
 }
 

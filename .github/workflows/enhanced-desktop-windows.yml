@@ -1,4 +1,4 @@
-name: Enhanced Desktop CS3 v1.5.1 - Windows x64
+name: Enhanced Desktop CS3 v1.6.0 - Windows x64
 on:
   workflow_dispatch:
   push:
@@ -134,12 +134,12 @@ jobs:
         run: |
           $msi = @(Get-ChildItem "composeApp/build/compose/release-msis" -Filter '*.msi' -File)
           if ($msi.Count -ne 1 -or $msi[0].Length -lt 1000000) { throw "Expected one nontrivial MSI" }
-          if (-not $msi[0].Name.EndsWith('-1.5.1.msi')) { throw "Expected version 1.5.1 in MSI filename" }
+          if (-not $msi[0].Name.EndsWith('-1.6.0.msi')) { throw "Expected version 1.6.0 in MSI filename" }
           $config = @(Get-ChildItem "composeApp/build/generated/runtime-config/kotlin" -Recurse -Filter AppVersionConfig.kt -File)
           if ($config.Count -lt 1) { throw "Generated AppVersionConfig.kt missing" }
           foreach ($file in $config) {
             $contents = Get-Content $file.FullName -Raw
-            if ($contents -notmatch 'DESKTOP_VERSION_NAME = "1\.5\.1"' -or $contents -notmatch 'DESKTOP_VERSION_CODE = 72\b') { throw "Generated desktop version does not match 1.5.1 (72)" }
+            if ($contents -notmatch 'DESKTOP_VERSION_NAME = "1\.6\.0"' -or $contents -notmatch 'DESKTOP_VERSION_CODE = 73\b') { throw "Generated desktop version does not match 1.6.0 (73)" }
           }
           Get-FileHash $msi[0].FullName -Algorithm SHA256
       - name: Verify packaged MSI launcher
@@ -166,7 +166,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v7
         with:
-          name: Nuvio-Desktop-Enhanced-CS3-v1.5.1-windows-x64
+          name: Nuvio-Desktop-Enhanced-CS3-v1.6.0-windows-x64
           path: composeApp/build/compose/release-msis/*.msi
           if-no-files-found: error
           retention-days: 14
@@ -174,6 +174,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: CS3-v1.5.1-test-results
+          name: CS3-v1.6.0-test-results
           path: composeApp/build/test-results/desktopTest/
           if-no-files-found: ignore

@@ -236,7 +236,19 @@ internal enum class NguonCSourceIssue(val message: String) {
     EmbedOnly("NguonC: Embed-only source; direct HTTPS playback unavailable."),
     NoDirect("NguonC: the episode has no direct HTTPS playback source."),
 }
-internal class NguonCSourceUnavailable(val issue: NguonCSourceIssue) : Exception()
+internal data class DesktopCs3EmbedChoice(val name: String, val url: String) {
+    override fun toString(): String = "DesktopCs3EmbedChoice(url=redacted)"
+}
+
+// Only the exact public player URL shape supplied by the NguonC catalog.
+// No arbitrary websites, alternate schemes, userinfo, fragments or extra parameters.
+private val streamCEmbedPattern = Regex("""https://embed[0-9]{1,3}\.streamc\.xyz/embed\.php\?hash=[a-fA-F0-9]{32}""")
+internal fun isAllowedStreamCEmbed(url: String): Boolean = streamCEmbedPattern.matches(url)
+
+internal class NguonCSourceUnavailable(
+    val issue: NguonCSourceIssue,
+    val embedChoices: List<DesktopCs3EmbedChoice> = emptyList(),
+) : Exception()
 private fun JsonObject.ncString(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
 
@@ -343,6 +355,7 @@ internal class NguonCPortSource(
         var ambiguous = false
         var hasEmbed = false
         var invalidDirect = false
+        val embeds = linkedMapOf<String, DesktopCs3EmbedChoice>()
         val emittedUrls = mutableSetOf<String>()
         for (serverEl in servers) {
             val server = serverEl as? JsonObject ?: continue
@@ -359,9 +372,16 @@ internal class NguonCPortSource(
             if (candidates.size > 1) { ambiguous = true; continue }
             val (epName, ep) = candidates.singleOrNull() ?: continue
             matched++
-            hasEmbed = hasEmbed || ep.ncString("embed") != null || ep.ncString("link_embed") != null
-            // Accept explicit direct HLS fields only. An embed page is never
-            // interpreted as a stream, fetched or reverse-engineered.
+            for (field in listOf("embed", "link_embed")) {
+                val embed = ep.ncString(field) ?: continue
+                hasEmbed = true
+                if (isAllowedStreamCEmbed(embed) && embeds.size < 20) {
+                    val serverName = server.ncString("server_name") ?: "NguonC"
+                    embeds.putIfAbsent(embed, DesktopCs3EmbedChoice("$serverName · $epName", embed))
+                }
+            }
+            // Accept explicit direct HLS fields only. The separate embedded
+            // player is offered only when no direct URL is available.
             for (field in listOf("m3u8", "link_m3u8")) {
                 val raw = ep.ncString(field)
                 val direct = safeHttpsUrlOrNull(raw)
@@ -376,13 +396,15 @@ internal class NguonCPortSource(
             }
         }
         if (emittedUrls.isNotEmpty()) return true
-        throw NguonCSourceUnavailable(when {
+        val issue = when {
             ambiguous -> NguonCSourceIssue.AmbiguousEpisode
             matched == 0 -> NguonCSourceIssue.EpisodeMissing
             invalidDirect -> NguonCSourceIssue.InvalidDirect
             hasEmbed -> NguonCSourceIssue.EmbedOnly
             else -> NguonCSourceIssue.NoDirect
-        })
+        }
+        throw NguonCSourceUnavailable(issue,
+            if (issue == NguonCSourceIssue.EmbedOnly) embeds.values.toList() else emptyList())
     }
 
     private suspend fun fetchDetail(slug: String): JsonObject {
