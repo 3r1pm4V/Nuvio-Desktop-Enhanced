@@ -128,6 +128,27 @@ jobs:
         run: |
           $msi = @(Get-ChildItem "composeApp/build/compose/release-msis" -Filter '*.msi' -File)
           if ($msi.Count -ne 1 -or $msi[0].Length -lt 1000000) { throw "Expected one nontrivial MSI" }
+          if ($msi[0].Name -notmatch '-1\.0\.0\.msi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Nuvio-Desktop-Enhanced-CS3-v1.0.0-windows-x64
+          path: composeApp/build/compose/release-msis/*.msi
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: CS3-v1.0.0-test-results
+          path: composeApp/build/test-results/desktopTest/
+          if-no-files-found: ignore
+) { throw "Expected version 1.0.0 in MSI filename" }
+          $config = @(Get-ChildItem "composeApp/build/generated" -Recurse -Filter AppVersionConfig.kt -File)
+          if ($config.Count -lt 1) { throw "Generated AppVersionConfig.kt missing" }
+          foreach ($file in $config) {
+            $contents = Get-Content $file.FullName -Raw
+            if ($contents -notmatch 'DESKTOP_VERSION_NAME = "1\.0\.0"' -or $contents -notmatch 'DESKTOP_VERSION_CODE = 61\b') { throw "Generated desktop version does not match 1.0.0 (61)" }
+          }
           Get-FileHash $msi[0].FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v7
         with:
