@@ -24,6 +24,19 @@ class Cs3PortedWritebackTest {
         assertEquals(120000L, exported.position_ms)
         assertFalse(exported.toString().contains("private"))
     }
+    @Test fun standaloneExportsStableSafeIdentityForNewEpisodes() {
+        val first = assertNotNull(Cs3HistoryRow.fromPorted(progress))
+        val next = assertNotNull(Cs3HistoryRow.fromPorted(progress.copy(
+            videoId = binding.parentId + ":1:24", episodeNumber = 24)))
+        assertEquals(first.title_key, next.title_key)
+        assertNotEquals(first.episode_key, next.episode_key)
+        assertEquals("KKPhim", next.provider)
+        assertFalse(first.toString().contains("cs3port:"))
+        assertFalse(first.toString().contains("private"))
+        assertNull(Cs3HistoryRow.fromPorted(progress.copy(title = binding.parentId)))
+        assertNull(Cs3HistoryRow.fromPorted(progress.copy(providerName = null)))
+        assertNull(Cs3HistoryRow.fromPorted(progress.copy(episodeNumber = 24)))
+    }
     @Test fun rejectsUnconfirmedEpisodeStaleProgressAndDifferentEdition() {
         assertNull(binding.project(progress.copy(episodeNumber = 24)))
         assertNull(binding.project(progress.copy(videoId = "other")))

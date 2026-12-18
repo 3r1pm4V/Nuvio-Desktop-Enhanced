@@ -11,6 +11,14 @@ internal object Cs3HistoryIdentity {
     fun isLocal(id: String) = localPattern.matches(id)
     fun isDisplay(id: String) = id.startsWith("cs3history:")
     fun isPorted(id: String) = id.startsWith("cs3port:kkphim:") || id.startsWith("cs3port:nguonc:")
+    fun portedTitleKey(id: String): String? = id.takeIf { Regex("cs3port:(kkphim|nguonc):[a-zA-Z0-9_-]{1,300}").matches(it) }?.let {
+        sha256Hex(("cs3-history-ported-title-v1:" + it).encodeToByteArray())
+    }
+    fun portedEpisodeKey(parent: String, video: String): String? =
+        if (portedTitleKey(parent) != null && (video == parent ||
+                (video.startsWith(parent + ":") && Regex("[0-9]+:[0-9]+").matches(video.removePrefix(parent + ":")))))
+            sha256Hex(("cs3-history-ported-episode-v1:" + parent + ":" + video).encodeToByteArray())
+        else null
     fun titleKey(id: String): String? = id.takeIf(::isLocal)?.let {
         sha256Hex(("cs3-history-title-v1:" + it).encodeToByteArray())
     }
@@ -73,12 +81,29 @@ internal data class Cs3HistoryRow(
         fun from(entry: WatchProgressEntry): Cs3HistoryRow? {
             val titleKey = Cs3HistoryIdentity.titleKey(entry.parentMetaId) ?: return null
             val episodeKey = Cs3HistoryIdentity.episodeKey(entry.parentMetaId, entry.videoId) ?: return null
+            return fromKeys(entry, titleKey, episodeKey, cleanLabel(entry.providerName, 120))
+        }
+        fun fromPorted(entry: WatchProgressEntry): Cs3HistoryRow? {
+            val titleKey = Cs3HistoryIdentity.portedTitleKey(entry.parentMetaId) ?: return null
+            val episodeKey = Cs3HistoryIdentity.portedEpisodeKey(entry.parentMetaId, entry.videoId) ?: return null
+            val providerId = entry.parentMetaId.substringAfter(':').substringBefore(':')
+            if (entry.providerName?.lowercase() != providerId || entry.contentType != entry.parentMetaType) return null
+            when (entry.contentType) {
+                "series" -> if (entry.seasonNumber == null || entry.episodeNumber == null ||
+                    entry.videoId != "${entry.parentMetaId}:${entry.seasonNumber}:${entry.episodeNumber}") return null
+                "movie" -> if (entry.videoId != entry.parentMetaId || entry.seasonNumber != null || entry.episodeNumber != null) return null
+                else -> return null
+            }
+            val provider = if (providerId == "kkphim") "KKPhim" else "NguonC"
+            return fromKeys(entry, titleKey, episodeKey, provider)
+        }
+        private fun fromKeys(entry: WatchProgressEntry, titleKey: String, episodeKey: String, providerLabel: String?): Cs3HistoryRow? {
             val title = cleanLabel(entry.title, 300) ?: return null
-            if (entry.title == entry.parentMetaId || title.startsWith("cs3local:")) return null
+            if (entry.title == entry.parentMetaId || title.startsWith("cs3local:") || title.startsWith("cs3port:") || title.startsWith("cs3history:")) return null
             return Cs3HistoryRow(
                 title_key = titleKey, episode_key = episodeKey, content_type = entry.contentType,
                 title = title, poster = publicArtwork(entry.poster), background = publicArtwork(entry.background),
-                provider = cleanLabel(entry.providerName, 120),
+                provider = providerLabel,
                 season = entry.seasonNumber, episode = entry.episodeNumber,
                 episode_title = cleanLabel(entry.episodeTitle, 200),
                 position_ms = entry.lastPositionMs.coerceIn(0, entry.durationMs.coerceAtLeast(0)),

@@ -240,15 +240,15 @@ internal object Cs3HistorySync {
                 }
                 try {
                     withTimeout(25_000L) {
-                        // Desktop exports only explicitly bound, already-existing Android episodes.
+                        // Existing confirmed identities and standalone desktop episodes share safe metadata.
                         var latest = pull(created, scope)
                         val exported = WatchProgressRepository.cs3HistoryExport(profileId)
                         if (exported.isNotEmpty()) {
                             val remote = latest.associateBy { it.episode_key }
                             val changed = exported.filter { row ->
                                 val current = remote[row.episode_key]
-                                current != null && current.title_key == row.title_key &&
-                                    current.last_watched < row.last_watched &&
+                                (current == null || (current.title_key == row.title_key &&
+                                    current.last_watched < row.last_watched)) &&
                                     (sent[row.episode_key] ?: -1L) < row.last_watched
                             }
                             for (batch in changed.chunked(30)) {

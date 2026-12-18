@@ -6,8 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.abs
 
-/** Only the explicitly confirmed existing Android episode is eligible for writeback.
- * A desktop-only episode has no verified Android hash and is not uploaded. */
+/** Explicitly confirmed cross-provider episode keeps its existing history identity. */
 internal data class Cs3ConfirmedHistoryBinding(
     val profileId: Int, val scope: String, val config: Cs3HistoryConfig,
     val original: Cs3HistoryRow, val parentId: String, val videoId: String,
@@ -53,8 +52,11 @@ internal object Cs3PortedWriteback {
     fun export(profileId: Int, entries: List<WatchProgressEntry>): List<Cs3HistoryRow> {
         val scope = Cs3HistorySync.activeScope(profileId) ?: return emptyList()
         val config = Cs3HistoryConfigs.load(scope) ?: return emptyList()
-        return bindings.value.filter { it.profileId == profileId && it.scope == scope && it.config == config }
-            .mapNotNull { binding -> entries.mapNotNull(binding::project).maxByOrNull { it.last_watched } }
+        val scoped = bindings.value.filter { it.profileId == profileId && it.scope == scope && it.config == config }
+        return entries.mapNotNull { entry ->
+            scoped.mapNotNull { it.project(entry) }.maxByOrNull { it.last_watched }
+                ?: Cs3HistoryRow.fromPorted(entry)
+        }.groupBy { it.episode_key }.values.map { rows -> rows.maxBy { it.last_watched } }
     }
     fun clear() { bindings.value = emptyList() }
 }
