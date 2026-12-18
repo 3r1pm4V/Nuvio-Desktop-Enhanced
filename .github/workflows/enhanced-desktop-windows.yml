@@ -36,14 +36,22 @@ jobs:
           source_dir="$(mktemp -d)"
           git -C "$source_dir" init
           git -C "$source_dir" remote add origin https://github.com/akashdh11/skystream.git
-          git -C "$source_dir" sparse-checkout set --no-cone '/packages/cs3_engine/assets/engine/' '/packages/cs3_engine/LICENSE'
-          git -C "$source_dir" fetch --depth=1 --filter=blob:none origin "$sha"
-          git -C "$source_dir" checkout --detach FETCH_HEAD
-          test "$(git -C "$source_dir" rev-parse HEAD)" = "$sha"
+          # Read the pinned commit directly, rather than relying on sparse worktree population.
+          git -C "$source_dir" fetch --depth=1 origin "$sha"
+          test "$(git -C "$source_dir" rev-parse FETCH_HEAD)" = "$sha"
+          git -C "$source_dir" ls-tree -r --name-only FETCH_HEAD -- packages/cs3_engine/assets/engine/ packages/cs3_engine/LICENSE
+          git -C "$source_dir" archive --format=tar FETCH_HEAD packages/cs3_engine/assets/engine packages/cs3_engine/LICENSE | tar -xf - -C "$source_dir"
           dest="composeApp/build/generated/windows-cs3-app-resources/common/cs3-engine"
           mkdir -p "$dest/engine"
-          cp "$source_dir/packages/cs3_engine/assets/engine/"*.jar "$dest/engine/"
+          shopt -s nullglob
+          jars=("$source_dir/packages/cs3_engine/assets/engine/"*.jar)
+          if [[ ${#jars[@]} -ne 67 ]]; then
+            echo "::error::Expected 67 SkyStream JARs at pinned commit, found ${#jars[@]}"
+            exit 1
+          fi
+          cp "${jars[@]}" "$dest/engine/"
           test -s "$dest/engine/engine-jvm.jar"
+          python -c "import pathlib, zipfile; jars=list(pathlib.Path('$dest/engine').glob('*.jar')); assert all(zipfile.is_zipfile(p) for p in jars), 'Invalid engine JAR or LFS pointer'; print('Validated', len(jars), 'JAR containers')"
           cp "$source_dir/packages/cs3_engine/LICENSE" "$dest/LICENSE"
           printf 'SkyStream CS3 engine GPL-3.0; corresponding source: https://github.com/akashdh11/skystream/tree/%s/packages/cs3_engine\n' "$sha" > "$dest/NOTICE.txt"
           "$(cygpath -u "$JAVA_HOME")/bin/jlink.exe" --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.dynalink,jdk.zipfs --strip-debug --no-header-files --no-man-pages --compress=2 --output "$dest/runtime"
