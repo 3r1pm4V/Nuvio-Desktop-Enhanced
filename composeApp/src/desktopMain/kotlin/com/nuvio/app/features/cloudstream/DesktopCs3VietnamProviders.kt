@@ -240,6 +240,18 @@ internal class NguonCSourceUnavailable(val issue: NguonCSourceIssue) : Exception
 private fun JsonObject.ncString(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
 
+// NguonC API server records have two observed catalog shapes. Prefer the
+// non-empty canonical list; do not concatenate aliases and duplicate episodes.
+private fun JsonObject.ncEpisodeItems(): JsonArray? {
+    val primary = this["items"] as? JsonArray
+    return primary?.takeIf { it.isNotEmpty() } ?: (this["server_data"] as? JsonArray) ?: primary
+}
+
+// Only construct a public title page on the provider's fixed HTTPS origin.
+// Never launch an arbitrary embed URL or place stream tokens in the browser.
+internal fun nguonCOfficialTitlePage(providerId: String, slug: String): String? =
+    if (providerId == "nguonc" && validProviderSlug(slug)) "https://phim.nguonc.com/phim/$slug" else null
+
 internal class NguonCPortSource(
     private val fetch: suspend (String) -> String = DesktopCs3ProviderHttp::getJson,
 ) : PortedMainApi() {
@@ -280,7 +292,7 @@ internal class NguonCPortSource(
             val grouped = LinkedHashMap<String, CloudStreamEpisode>()
             servers.forEach { serverEl ->
                 val serverObj = serverEl.objOrNull() ?: return@forEach
-                val items = serverObj["items"]?.arrOrEmpty() ?: return@forEach
+                val items = serverObj.ncEpisodeItems() ?: return@forEach
                 items.forEachIndexed { idx, epEl ->
                     val epObj = epEl.objOrNull() ?: return@forEachIndexed
                     val epSlug = epObj.ncString("slug").orEmpty()
@@ -334,7 +346,7 @@ internal class NguonCPortSource(
         val emittedUrls = mutableSetOf<String>()
         for (serverEl in servers) {
             val server = serverEl as? JsonObject ?: continue
-            val items = server["items"] as? JsonArray ?: continue
+            val items = server.ncEpisodeItems() ?: continue
             val candidates = items.mapIndexedNotNull { idx, element ->
                 val ep = element as? JsonObject ?: return@mapIndexedNotNull null
                 val epSlug = ep.ncString("slug").orEmpty()
@@ -347,7 +359,7 @@ internal class NguonCPortSource(
             if (candidates.size > 1) { ambiguous = true; continue }
             val (epName, ep) = candidates.singleOrNull() ?: continue
             matched++
-            hasEmbed = hasEmbed || ep.ncString("embed") != null
+            hasEmbed = hasEmbed || ep.ncString("embed") != null || ep.ncString("link_embed") != null
             // Accept explicit direct HLS fields only. An embed page is never
             // interpreted as a stream, fetched or reverse-engineered.
             for (field in listOf("m3u8", "link_m3u8")) {

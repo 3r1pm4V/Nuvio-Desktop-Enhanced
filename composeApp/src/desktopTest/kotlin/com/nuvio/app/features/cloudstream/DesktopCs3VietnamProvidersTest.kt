@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DesktopCs3VietnamProvidersTest {
@@ -304,5 +305,30 @@ class DesktopCs3VietnamProvidersTest {
             runtime.resolve(detail, detail.episodes[1])).value
         assertEquals("https://stream.example.invalid/direct-2.m3u8", result.single().url)
         assertTrue(result.single().isHls)
+    }
+
+    @Test
+    fun nguonCServerDataAliasPreservesEpisodeIdentityAndDirectPlayback() = runTest {
+        val json = nguonCSeriesDetailJson.replace("\"items\"", "\"items\": [], \"server_data\"")
+            .replace("\"embed\"", "\"link_embed\"")
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(NguonCPortSource { json })),
+            StandardTestDispatcher(testScheduler))
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(
+            runtime.load(CloudStreamSearchItem("nguonc", "dao-hai-tac", "Sample", CloudStreamTvType.TvSeries))).value
+        assertEquals(listOf("dao-hai-tac\ntap-1", "dao-hai-tac\ntap-2"), detail.episodes.map { it.data })
+        val sources = assertIs<DesktopCs3Result.Success<List<CloudStreamPlaybackSource>>>(
+            runtime.resolve(detail, detail.episodes[0])).value
+        assertEquals("https://stream.example.invalid/nc-ep1.m3u8", sources.single().url)
+        assertEquals(NguonCSourceIssue.EmbedOnly.message,
+            assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, detail.episodes[1])).message)
+    }
+
+    @Test
+    fun nguonCOfficialTitlePageAcceptsOnlyProviderSlug() {
+        assertEquals("https://phim.nguonc.com/phim/dao-hai-tac", nguonCOfficialTitlePage("nguonc", "dao-hai-tac"))
+        assertNull(nguonCOfficialTitlePage("kkphim", "dao-hai-tac"))
+        assertNull(nguonCOfficialTitlePage("nguonc", "../escape"))
+        assertNull(nguonCOfficialTitlePage("nguonc", "https://example.invalid/"))
+        assertNull(nguonCOfficialTitlePage("nguonc", "slug?secret=x"))
     }
 }

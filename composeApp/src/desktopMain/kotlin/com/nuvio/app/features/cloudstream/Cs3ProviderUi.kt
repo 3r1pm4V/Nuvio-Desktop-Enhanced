@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.unit.dp
@@ -272,10 +273,13 @@ internal fun ProviderResolveDialog(
     var alternative by remember(detail) { mutableStateOf<Pair<CloudStreamLoadItem, CloudStreamEpisode?>?>(null) }
     var findingAlternative by remember(detail) { mutableStateOf(false) }
     var alternativeMessage by remember(detail) { mutableStateOf("") }
+    val uriHandler = LocalUriHandler.current
+    var browserMessage by remember(detail) { mutableStateOf("") }
     fun resolve(episode: CloudStreamEpisode?) {
         if (step is DesktopCs3PlaybackStep.Resolving || findingAlternative) return
         alternative = null
         alternativeMessage = ""
+        browserMessage = ""
         val target = activeDetail
         step = DesktopCs3PlaybackStep.Resolving(episode)
         scope.launch {
@@ -353,6 +357,17 @@ internal fun ProviderResolveDialog(
                                 Text(current.episode?.name ?: "Movie", style = MaterialTheme.typography.titleMedium)
                                 Text(current.message, color = colors.textPrimary)
                                 NuvioPrimaryButton(text = "Retry", onClick = { resolve(current.episode) })
+                                val officialPage = nguonCOfficialTitlePage(activeDetail.providerId, activeDetail.data)
+                                if (officialPage != null && current.message in setOf(
+                                        NguonCSourceIssue.EmbedOnly.message, NguonCSourceIssue.NoDirect.message,
+                                    )) {
+                                    TextButton(onClick = {
+                                        browserMessage = if (runCatching { uriHandler.openUri(officialPage) }.isSuccess) {
+                                            "Opened the provider page in your browser. Select the episode and seek manually; browser progress is not synced."
+                                        } else "Could not open the default browser."
+                                    }) { Text("Open NguonC website", color = colors.textPrimary) }
+                                    if (browserMessage.isNotBlank()) Text(browserMessage, color = colors.textSecondary)
+                                }
                                 // Only offer a catalog match. No embed extraction or automatic playback.
                                 val other = providerNames.keys.firstOrNull {
                                     it != activeDetail.providerId && DesktopProviderPreferences.enabled(it)
