@@ -7,7 +7,6 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -72,6 +71,8 @@ private fun normalizeEpisodeKey(name: String, slug: String, fallbackIndex: Int):
     return raw.lowercase().replace(Regex("\\s+"), "-")
 }
 
+private fun validProviderSlug(value: String): Boolean = value.matches(Regex("[A-Za-z0-9_-]{1,300}"))
+
 private fun safeHttpsUrlOrNull(raw: String?): String? {
     val value = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
     return runCatching {
@@ -82,8 +83,8 @@ private fun safeHttpsUrlOrNull(raw: String?): String? {
     }.getOrNull()
 }
 
-private fun JsonObject.str(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
-private fun JsonObject.int(key: String): Int? = this[key]?.jsonPrimitive?.intOrNull
+private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
 private fun JsonElement.objOrNull(): JsonObject? = this as? JsonObject
 private fun JsonElement.arrOrEmpty(): JsonArray = (this as? JsonArray) ?: JsonArray(emptyList())
 
@@ -97,15 +98,13 @@ internal class KkPhimPortSource(
     override val providerId = "kkphim"
     override val historyAliases = setOf("KKPhim", "kkphim")
 
-    private val detailCache = ConcurrentHashMap<String, JsonObject>()
-
     override suspend fun search(query: String): List<PortedSearch> {
         val encoded = URLEncoder.encode(query.trim(), StandardCharsets.UTF_8)
         val root = providerJson.parseToJsonElement(fetch("https://phimapi.com/v1/api/tim-kiem?keyword=$encoded&limit=24")).jsonObject
         val items = root["data"]?.objOrNull()?.get("items")?.arrOrEmpty() ?: return emptyList()
         return items.mapNotNull { el ->
             val obj = el.objOrNull() ?: return@mapNotNull null
-            val slug = obj.str("slug") ?: return@mapNotNull null
+            val slug = obj.str("slug")?.takeIf(::validProviderSlug) ?: return@mapNotNull null
             val name = obj.str("name") ?: return@mapNotNull null
             PortedSearch(
                 name = name,
@@ -118,7 +117,7 @@ internal class KkPhimPortSource(
     }
 
     override suspend fun load(data: String): PortedTitle? {
-        val slug = data.trim().takeIf { it.isNotBlank() } ?: return null
+        val slug = data.trim().takeIf(::validProviderSlug) ?: return null
         val root = fetchDetail(slug)
         val movie = root["movie"]?.objOrNull() ?: return null
         val name = movie.str("name") ?: return null
@@ -135,8 +134,8 @@ internal class KkPhimPortSource(
                 val serverData = serverObj["server_data"]?.arrOrEmpty() ?: return@forEach
                 serverData.forEachIndexed { idx, epEl ->
                     val epObj = epEl.objOrNull() ?: return@forEachIndexed
-                    val epName = epObj.str("name") ?: "Tập ${idx + 1}"
                     val epSlug = epObj.str("slug").orEmpty()
+                    val epName = epObj.str("name") ?: epSlug.takeIf { it.isNotBlank() } ?: return@forEachIndexed
                     val epKey = normalizeEpisodeKey(epName, epSlug, idx + 1)
                     if (!grouped.containsKey(epKey)) {
                         val number = parseEpisodeNumber(epName, epSlug)
@@ -169,39 +168,41 @@ internal class KkPhimPortSource(
         callback: (CloudStreamPlaybackSource) -> Unit,
     ): Boolean {
         val parts = data.split('\n', limit = 2)
-        val slug = parts[0].trim().takeIf { it.isNotBlank() } ?: return false
+        val slug = parts[0].trim().takeIf(::validProviderSlug) ?: return false
         val targetEpKey = parts.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
         val root = fetchDetail(slug)
-        val servers = root["episodes"]?.arrOrEmpty() ?: return false
-        var emitted = false
+        val movie = root["movie"] as? JsonObject ?: return false
+        if (targetEpKey == null && mapType(movie.str("type")).nuvioType != "movie") return false
+        val servers = root["episodes"] as? JsonArray ?: return false
+        val emittedUrls = mutableSetOf<String>()
 
-        servers.forEach { serverEl ->
-            val serverObj = serverEl.objOrNull() ?: return@forEach
-            val serverName = serverObj.str("server_name") ?: "KKPhim"
-            val serverData = serverObj["server_data"]?.arrOrEmpty() ?: return@forEach
-            serverData.forEachIndexed { idx, epEl ->
-                val epObj = epEl.objOrNull() ?: return@forEachIndexed
-                val epName = epObj.str("name") ?: "Tập ${idx + 1}"
-                val epSlug = epObj.str("slug").orEmpty()
-                val epKey = normalizeEpisodeKey(epName, epSlug, idx + 1)
-                if (targetEpKey == null || epKey == targetEpKey) {
-                    val m3u8 = safeHttpsUrlOrNull(epObj.str("link_m3u8"))
-                    if (m3u8 != null) {
-                        callback(CloudStreamPlaybackSource(name = "$serverName · $epName", url = m3u8))
-                        emitted = true
-                    }
-                }
+        for (serverEl in servers) {
+            val server = serverEl as? JsonObject ?: continue
+            val serverName = server.str("server_name") ?: "KKPhim"
+            val items = server["server_data"] as? JsonArray ?: continue
+            val candidates = items.mapIndexedNotNull { idx, element ->
+                val ep = element as? JsonObject ?: return@mapIndexedNotNull null
+                val epSlug = ep.str("slug").orEmpty()
+                val epName = ep.str("name") ?: epSlug.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                val key = normalizeEpisodeKey(epName, epSlug, idx + 1)
+                if (targetEpKey == null || key == targetEpKey) epName to ep else null
+            }
+            // Never guess when the API publishes multiple copies of the same identity
+            // inside one server. Independent server variants remain available.
+            val (epName, ep) = candidates.singleOrNull() ?: continue
+            val m3u8 = safeHttpsUrlOrNull(ep.str("link_m3u8")) ?: continue
+            if (emittedUrls.add(m3u8)) {
+                callback(CloudStreamPlaybackSource(name = "$serverName · $epName", url = m3u8, isHls = true))
             }
         }
-        return emitted
+        return emittedUrls.isNotEmpty()
     }
 
     private suspend fun fetchDetail(slug: String): JsonObject {
-        detailCache[slug]?.let { return it }
-        val root = providerJson.parseToJsonElement(fetch("https://phimapi.com/phim/$slug")).jsonObject
-        if (detailCache.size >= 32) detailCache.clear()
-        detailCache[slug] = root
-        return root
+        // Stream URLs may expire or rotate. Re-read the current API detail before
+        // resolving playback instead of retaining an unbounded-lifetime link cache.
+        require(validProviderSlug(slug))
+        return providerJson.parseToJsonElement(fetch("https://phimapi.com/phim/$slug")).jsonObject
     }
 
     private fun mapType(raw: String?): CloudStreamTvType = when (raw?.trim()?.lowercase()) {
@@ -346,16 +347,20 @@ internal class NguonCPortSource(
             if (candidates.size > 1) { ambiguous = true; continue }
             val (epName, ep) = candidates.singleOrNull() ?: continue
             matched++
-            val raw = ep.ncString("m3u8")
-            val m3u8 = safeHttpsUrlOrNull(raw)
             hasEmbed = hasEmbed || ep.ncString("embed") != null
-            val directField = ep["m3u8"]
-            invalidDirect = invalidDirect || (raw != null && m3u8 == null) ||
-                (directField != null && directField != kotlinx.serialization.json.JsonNull &&
-                    (directField !is JsonPrimitive || !directField.isString))
-            if (m3u8 != null && emittedUrls.add(m3u8)) {
-                val serverName = server.ncString("server_name") ?: "NguonC"
-                callback(CloudStreamPlaybackSource(name = "$serverName · $epName", url = m3u8))
+            // Accept explicit direct HLS fields only. An embed page is never
+            // interpreted as a stream, fetched or reverse-engineered.
+            for (field in listOf("m3u8", "link_m3u8")) {
+                val raw = ep.ncString(field)
+                val direct = safeHttpsUrlOrNull(raw)
+                val value = ep[field]
+                invalidDirect = invalidDirect || (raw != null && direct == null) ||
+                    (value != null && value != kotlinx.serialization.json.JsonNull &&
+                        (value !is JsonPrimitive || !value.isString))
+                if (direct != null && emittedUrls.add(direct)) {
+                    val serverName = server.ncString("server_name") ?: "NguonC"
+                    callback(CloudStreamPlaybackSource(name = "$serverName · $epName", url = direct, isHls = true))
+                }
             }
         }
         if (emittedUrls.isNotEmpty()) return true

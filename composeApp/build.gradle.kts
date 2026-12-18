@@ -1314,7 +1314,6 @@ kotlin {
                 },
             )
             resources.srcDir(desktopSentryResourceDir)
-            if (isWindowsHost) resources.srcDir(layout.buildDirectory.dir("generated/windows-cs3-bundle"))
             dependencies {
                 implementation(compose.desktop.currentOs)
                 if (!isWindowsHost) {

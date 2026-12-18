@@ -277,4 +277,32 @@ class DesktopCs3VietnamProvidersTest {
             assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, episode)).message)
     }
 
+    @Test
+    fun kkPhimRefreshesExpiredLinksBeforePlaybackAndDeduplicates() = runTest {
+        var detailJson = kkPhimSeriesDetailJson
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(KkPhimPortSource { detailJson })),
+            StandardTestDispatcher(testScheduler))
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(
+            runtime.load(CloudStreamSearchItem("kkphim", "lego-one-piece", "Sample", CloudStreamTvType.TvSeries))).value
+        detailJson = detailJson.replace("ep2-vs.m3u8", "ep2-new.m3u8").replace("ep2-lt.m3u8", "ep2-new.m3u8")
+        val result = assertIs<DesktopCs3Result.Success<List<CloudStreamPlaybackSource>>>(
+            runtime.resolve(detail, detail.episodes[1])).value
+        assertEquals(listOf("https://cdn.example.invalid/ep2-new.m3u8"), result.map { it.url })
+        assertTrue(result.single().isHls)
+    }
+
+    @Test
+    fun nguonCDirectFieldAliasDoesNotTreatEmbedAsMedia() = runTest {
+        val detailJson = nguonCSeriesDetailJson.replace(
+            "\"embed\": \"https://embed.example.invalid/2\"",
+            "\"link_m3u8\": \"https://stream.example.invalid/direct-2.m3u8\", \"embed\": \"https://embed.example.invalid/2\"")
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(NguonCPortSource { detailJson })),
+            StandardTestDispatcher(testScheduler))
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(
+            runtime.load(CloudStreamSearchItem("nguonc", "dao-hai-tac", "Sample", CloudStreamTvType.TvSeries))).value
+        val result = assertIs<DesktopCs3Result.Success<List<CloudStreamPlaybackSource>>>(
+            runtime.resolve(detail, detail.episodes[1])).value
+        assertEquals("https://stream.example.invalid/direct-2.m3u8", result.single().url)
+        assertTrue(result.single().isHls)
+    }
 }
