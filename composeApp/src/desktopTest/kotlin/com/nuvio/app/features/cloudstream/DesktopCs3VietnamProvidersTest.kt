@@ -232,4 +232,49 @@ class DesktopCs3VietnamProvidersTest {
         val matched = assertIs<DesktopHistoryMatch.Candidate>(runtime.findHistoryCandidate(row))
         assertEquals(1, matched.episode?.episode)
     }
+
+    @Test
+    fun nguonCCompletedSeriesSearchAndCategoryYear() = runTest {
+        val searchJson = nguonCSearchJson.replace("Tập 2", "FULL")
+            .replace("\"poster_url\": \"https://phim.nguonc.com/poster.webp\"", "\"thumb_url\": {\"unexpected\": true}")
+        val detailJson = nguonCSeriesDetailJson.replace("\"year\": 2024,", "")
+            .replace("\"1\": { \"list\": [{ \"name\": \"Phim bộ\" }] }",
+                "\"1\": { \"list\": [{ \"name\": \"Phim bộ\" }] }, \"3\": { \"list\": [{ \"name\": \"2024\" }] }")
+        val port = NguonCPortSource { url -> if (url.contains("/search?")) searchJson else detailJson }
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(port)), StandardTestDispatcher(testScheduler))
+        val search = assertIs<DesktopCs3Result.Success<List<CloudStreamSearchItem>>>(runtime.search("nguonc", "dao")).value.single()
+        assertEquals(CloudStreamTvType.TvSeries, search.type)
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(runtime.load(search)).value
+        assertEquals(2024, detail.year)
+        assertEquals(2, detail.episodes.size)
+    }
+
+    @Test
+    fun nguonCResolutionReportsSpecificFailuresWithoutExposingPayload() = runTest {
+        var detailJson = nguonCSeriesDetailJson
+        val runtime = DesktopCs3Runtime(listOf(DesktopCs3PortAdapter(NguonCPortSource { detailJson })),
+            StandardTestDispatcher(testScheduler))
+        val detail = assertIs<DesktopCs3Result.Success<CloudStreamLoadItem>>(
+            runtime.load(CloudStreamSearchItem("nguonc", "dao-hai-tac", "Sample", CloudStreamTvType.TvSeries))
+        ).value
+        val episode = detail.episodes[1]
+        val embed = assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, episode))
+        assertEquals(NguonCSourceIssue.EmbedOnly.message, embed.message)
+        detailJson = nguonCSeriesDetailJson.replace("\"tap-2\"", "\"tap-3\"")
+        assertEquals(NguonCSourceIssue.EpisodeMissing.message,
+            assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, episode)).message)
+        detailJson = nguonCSeriesDetailJson.replace("\"embed\": \"https://embed.example.invalid/2\"",
+            "\"m3u8\": \"http://example.invalid/private-token\"")
+        val invalid = assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, episode))
+        assertEquals(NguonCSourceIssue.InvalidDirect.message, invalid.message)
+        assertTrue(!invalid.message.contains("private-token"))
+        detailJson = nguonCSeriesDetailJson.replace("\"tap-1\"", "\"tap-2\"")
+        assertEquals(NguonCSourceIssue.AmbiguousEpisode.message,
+            assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, episode)).message)
+        detailJson = nguonCSeriesDetailJson.replace("\"embed\": \"https://embed.example.invalid/2\"",
+            "\"m3u8\": null")
+        assertEquals(NguonCSourceIssue.NoDirect.message,
+            assertIs<DesktopCs3Result.Failure>(runtime.resolve(detail, episode)).message)
+    }
+
 }

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -225,6 +226,19 @@ internal class KkPhimPortSource(
  * Ported JVM source adapter for NguonC (phim.nguonc.com JSON API).
  * Note: Only direct HTTPS m3u8 URLs are emitted; Cloudflare-gated embed pages are not bypassed.
  */
+// Explicit messages contain only fixed labels, never provider URLs or payload values.
+internal enum class NguonCSourceIssue(val message: String) {
+    InvalidCatalog("NguonC returned an invalid episode catalog."),
+    EpisodeMissing("NguonC: saved episode not found in the current catalog."),
+    AmbiguousEpisode("NguonC: duplicate episode identities; choose another source."),
+    InvalidDirect("NguonC: the episode has an invalid or unsupported direct source."),
+    EmbedOnly("NguonC: Embed-only source; direct HTTPS playback unavailable."),
+    NoDirect("NguonC: the episode has no direct HTTPS playback source."),
+}
+internal class NguonCSourceUnavailable(val issue: NguonCSourceIssue) : Exception()
+private fun JsonObject.ncString(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+
 internal class NguonCPortSource(
     private val fetch: suspend (String) -> String = DesktopCs3ProviderHttp::getJson,
 ) : PortedMainApi() {
@@ -237,31 +251,25 @@ internal class NguonCPortSource(
         val items = root["items"]?.arrOrEmpty() ?: return emptyList()
         return items.mapNotNull { el ->
             val obj = el.objOrNull() ?: return@mapNotNull null
-            val slug = obj.str("slug") ?: return@mapNotNull null
-            val name = obj.str("name") ?: return@mapNotNull null
-            val totalEps = obj.int("total_episodes") ?: 0
-            val currentEp = obj.str("current_episode").orEmpty()
-            val type = if (totalEps == 1 || currentEp.equals("FULL", ignoreCase = true)) {
-                CloudStreamTvType.Movie
-            } else {
-                CloudStreamTvType.TvSeries
-            }
+            val slug = obj.ncString("slug")?.takeIf { validSlug(it) } ?: return@mapNotNull null
+            val name = obj.ncString("name") ?: return@mapNotNull null
+            val type = resolveMovieType(obj)
             PortedSearch(
                 name = name,
                 data = slug,
                 type = type,
-                year = obj.int("year"),
-                description = obj.str("description"),
-                posterUrl = safeHttpsUrlOrNull(obj.str("poster_url") ?: obj.str("thumb_url")),
+                year = resolveYear(obj),
+                description = obj.ncString("description"),
+                posterUrl = safeHttpsUrlOrNull(obj.ncString("poster_url")) ?: safeHttpsUrlOrNull(obj.ncString("thumb_url")),
             )
         }
     }
 
     override suspend fun load(data: String): PortedTitle? {
-        val slug = data.trim().takeIf { it.isNotBlank() } ?: return null
+        val slug = data.trim().takeIf(::validSlug) ?: return null
         val root = fetchDetail(slug)
         val movie = root["movie"]?.objOrNull() ?: return null
-        val name = movie.str("name") ?: return null
+        val name = movie.ncString("name") ?: return null
         val type = resolveMovieType(movie)
         val servers = movie["episodes"]?.arrOrEmpty().orEmpty()
 
@@ -274,8 +282,8 @@ internal class NguonCPortSource(
                 val items = serverObj["items"]?.arrOrEmpty() ?: return@forEach
                 items.forEachIndexed { idx, epEl ->
                     val epObj = epEl.objOrNull() ?: return@forEachIndexed
-                    val epName = epObj.str("name") ?: "Tập ${idx + 1}"
-                    val epSlug = epObj.str("slug").orEmpty()
+                    val epSlug = epObj.ncString("slug").orEmpty()
+                    val epName = epObj.ncString("name") ?: epSlug.takeIf { it.isNotBlank() } ?: return@forEachIndexed
                     val epKey = normalizeEpisodeKey(epName, epSlug, idx + 1)
                     if (!grouped.containsKey(epKey)) {
                         val number = parseEpisodeNumber(epName, epSlug)
@@ -295,9 +303,9 @@ internal class NguonCPortSource(
             name = name,
             data = slug,
             type = type,
-            year = movie.int("year"),
-            description = movie.str("description"),
-            posterUrl = safeHttpsUrlOrNull(movie.str("poster_url") ?: movie.str("thumb_url")),
+            year = resolveYear(movie),
+            description = movie.ncString("description"),
+            posterUrl = safeHttpsUrlOrNull(movie.ncString("poster_url")) ?: safeHttpsUrlOrNull(movie.ncString("thumb_url")),
             episodes = episodes,
         )
     }
@@ -308,32 +316,56 @@ internal class NguonCPortSource(
         callback: (CloudStreamPlaybackSource) -> Unit,
     ): Boolean {
         val parts = data.split('\n', limit = 2)
-        val slug = parts[0].trim().takeIf { it.isNotBlank() } ?: return false
+        val slug = parts[0].trim().takeIf(::validSlug) ?: return false
         val targetEpKey = parts.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
-        val root = fetchDetail(slug)
-        val movie = root["movie"]?.objOrNull() ?: return false
-        val servers = movie["episodes"]?.arrOrEmpty() ?: return false
-        var emitted = false
-
-        servers.forEach { serverEl ->
-            val serverObj = serverEl.objOrNull() ?: return@forEach
-            val serverName = serverObj.str("server_name") ?: "NguonC"
-            val items = serverObj["items"]?.arrOrEmpty() ?: return@forEach
-            items.forEachIndexed { idx, epEl ->
-                val epObj = epEl.objOrNull() ?: return@forEachIndexed
-                val epName = epObj.str("name") ?: "Tập ${idx + 1}"
-                val epSlug = epObj.str("slug").orEmpty()
-                val epKey = normalizeEpisodeKey(epName, epSlug, idx + 1)
-                if (targetEpKey == null || epKey == targetEpKey) {
-                    val m3u8 = safeHttpsUrlOrNull(epObj.str("m3u8"))
-                    if (m3u8 != null) {
-                        callback(CloudStreamPlaybackSource(name = "$serverName · $epName", url = m3u8))
-                        emitted = true
-                    }
-                }
+        val movie = fetchDetail(slug)["movie"] as? JsonObject
+            ?: throw NguonCSourceUnavailable(NguonCSourceIssue.InvalidCatalog)
+        val servers = movie["episodes"] as? JsonArray
+            ?: throw NguonCSourceUnavailable(NguonCSourceIssue.InvalidCatalog)
+        // A title-only request must never select arbitrary episodes of a series.
+        if (targetEpKey == null && resolveMovieType(movie).nuvioType != "movie") {
+            throw NguonCSourceUnavailable(NguonCSourceIssue.EpisodeMissing)
+        }
+        var matched = 0
+        var ambiguous = false
+        var hasEmbed = false
+        var invalidDirect = false
+        val emittedUrls = mutableSetOf<String>()
+        for (serverEl in servers) {
+            val server = serverEl as? JsonObject ?: continue
+            val items = server["items"] as? JsonArray ?: continue
+            val candidates = items.mapIndexedNotNull { idx, element ->
+                val ep = element as? JsonObject ?: return@mapIndexedNotNull null
+                val epSlug = ep.ncString("slug").orEmpty()
+                val epName = ep.ncString("name") ?: epSlug.takeIf { it.isNotBlank() }
+                    ?: return@mapIndexedNotNull null
+                val key = normalizeEpisodeKey(epName, epSlug, idx + 1)
+                if (targetEpKey == null || key == targetEpKey) epName to ep else null
+            }
+            // Duplicate identities within one server cannot be reliably distinguished.
+            if (candidates.size > 1) { ambiguous = true; continue }
+            val (epName, ep) = candidates.singleOrNull() ?: continue
+            matched++
+            val raw = ep.ncString("m3u8")
+            val m3u8 = safeHttpsUrlOrNull(raw)
+            hasEmbed = hasEmbed || ep.ncString("embed") != null
+            val directField = ep["m3u8"]
+            invalidDirect = invalidDirect || (raw != null && m3u8 == null) ||
+                (directField != null && directField != kotlinx.serialization.json.JsonNull &&
+                    (directField !is JsonPrimitive || !directField.isString))
+            if (m3u8 != null && emittedUrls.add(m3u8)) {
+                val serverName = server.ncString("server_name") ?: "NguonC"
+                callback(CloudStreamPlaybackSource(name = "$serverName · $epName", url = m3u8))
             }
         }
-        return emitted
+        if (emittedUrls.isNotEmpty()) return true
+        throw NguonCSourceUnavailable(when {
+            ambiguous -> NguonCSourceIssue.AmbiguousEpisode
+            matched == 0 -> NguonCSourceIssue.EpisodeMissing
+            invalidDirect -> NguonCSourceIssue.InvalidDirect
+            hasEmbed -> NguonCSourceIssue.EmbedOnly
+            else -> NguonCSourceIssue.NoDirect
+        })
     }
 
     private suspend fun fetchDetail(slug: String): JsonObject {
@@ -341,17 +373,35 @@ internal class NguonCPortSource(
         return providerJson.parseToJsonElement(fetch("https://phim.nguonc.com/api/film/$slug")).jsonObject
     }
 
+    private fun validSlug(value: String): Boolean = value.matches(Regex("[A-Za-z0-9_-]{1,300}"))
+
+    // CS3's DTO has category lists and totalEpisodes, but no guaranteed top-level year.
+    private fun categoryNames(movie: JsonObject): List<String> =
+        (movie["category"] as? JsonObject)?.values.orEmpty().flatMap { group ->
+            ((group as? JsonObject)?.get("list") as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonObject)?.ncString("name") }
+        }
+
+    private fun resolveYear(movie: JsonObject): Int? {
+        fun plausible(year: Int?) = year?.takeIf { it in 1888..2100 }
+        plausible((movie["year"] as? JsonPrimitive)?.intOrNull)?.let { return it }
+        return categoryNames(movie).mapNotNull { label ->
+            label.takeIf { it.matches(Regex("\\d{4}")) }?.toIntOrNull()?.let(::plausible)
+        }.distinct().singleOrNull()
+    }
+
     private fun resolveMovieType(movie: JsonObject): CloudStreamTvType {
-        val formats = movie["category"]?.objOrNull()?.get("1")?.objOrNull()?.get("list")?.arrOrEmpty()
-            ?.mapNotNull { it.objOrNull()?.str("name")?.lowercase() }.orEmpty()
+        val formats = categoryNames(movie).map { it.lowercase() }
+        val total = (movie["total_episodes"] as? JsonPrimitive)?.intOrNull ?: 0
         return when {
-            formats.any { it.contains("phim lẻ") } -> CloudStreamTvType.Movie
-            formats.any { it.contains("hoạt hình") } -> CloudStreamTvType.Anime
-            formats.any { it.contains("phim bộ") } -> CloudStreamTvType.TvSeries
-            (movie.int("total_episodes") ?: 0) == 1 -> CloudStreamTvType.Movie
+            formats.any { it == "phim bộ" } || total > 1 -> CloudStreamTvType.TvSeries
+            formats.any { it == "phim lẻ" } -> CloudStreamTvType.Movie
+            formats.any { it == "hoạt hình" } -> CloudStreamTvType.Anime
+            total == 1 -> CloudStreamTvType.Movie
             else -> CloudStreamTvType.TvSeries
         }
     }
+
 }
 
 internal object DesktopCs3KkPhimProvider : DesktopCs3Provider by DesktopCs3PortAdapter(KkPhimPortSource())

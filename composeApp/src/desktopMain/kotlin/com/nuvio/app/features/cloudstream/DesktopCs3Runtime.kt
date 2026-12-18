@@ -113,6 +113,8 @@ internal class DesktopCs3Runtime(
                     withContext(dispatcher) { DesktopCs3Result.Success(operation(provider)) }
                 }
             } ?: DesktopCs3Result.Failure("Provider timed out.")
+        } catch (unavailable: NguonCSourceUnavailable) {
+            DesktopCs3Result.Failure(unavailable.issue.message)
         } catch (_: NoDirectCs3Source) {
             DesktopCs3Result.Failure("No supported direct HTTPS playback source for this episode. Embed-only sources are not supported.")
         } catch (cancelled: CancellationException) {
