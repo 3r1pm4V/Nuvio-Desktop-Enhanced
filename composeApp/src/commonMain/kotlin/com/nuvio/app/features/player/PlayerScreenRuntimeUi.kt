@@ -193,7 +193,23 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             (bufferedSeconds / 10f).coerceIn(0f, 1f)
         }
     }
-    val playerSurfaceSourceUrl = if (isP2pPlaybackActive) p2pResolvedSourceUrl else activeSourceUrl
+    val shouldFilterHlsAds = !isP2pPlaybackActive && !isLiveTvPlayback &&
+        activeSourceUrl.startsWith("https://", ignoreCase = true) &&
+        (activeStreamType.equals("hls", ignoreCase = true) ||
+            activeSourceUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
+    var filteredHlsSourceUrl by remember(activeSourceUrl, activeStreamType, activeSourceHeaders, shouldFilterHlsAds) {
+        mutableStateOf<String?>(if (shouldFilterHlsAds) null else activeSourceUrl)
+    }
+    LaunchedEffect(activeSourceUrl, activeStreamType, activeSourceHeaders, shouldFilterHlsAds) {
+        if (shouldFilterHlsAds) {
+            filteredHlsSourceUrl = HlsAdFilterProxy.resolvePlaybackUrl(
+                url = activeSourceUrl,
+                streamType = activeStreamType,
+                requestHeaders = activeSourceHeaders,
+            )
+        }
+    }
+    val playerSurfaceSourceUrl = if (isP2pPlaybackActive) p2pResolvedSourceUrl else filteredHlsSourceUrl
     val initialPositionRequestKey = currentInitialPositionRequestKey()
     val currentPlayerSurfaceSource = playerSurfaceSourceUrl?.let { sourceUrl ->
         PlayerSurfaceSource(
