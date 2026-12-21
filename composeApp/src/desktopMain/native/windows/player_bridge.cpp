@@ -3314,6 +3314,15 @@ LRESULT CALLBACK providerWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
+bool isAllowedProviderNavigationUri(const std::wstring& initialUrl, const wchar_t* uri) {
+    if (!uri || !*uri) return false;
+    if (initialUrl == uri) return true;
+    static const std::wregex allowedStreamCHost(
+        LR"(https://([a-zA-Z0-9-]+\.)?streamc\.xyz(/.*)?)"
+    );
+    return std::regex_match(uri, allowedStreamCHost);
+}
+
 HRESULT configureProviderView(const std::shared_ptr<ProviderWindow>& state) {
     HRESULT hr = state->controller->get_CoreWebView2(&state->view);
     if (FAILED(hr) || !state->view) return E_FAIL;
@@ -3332,7 +3341,7 @@ HRESULT configureProviderView(const std::shared_ptr<ProviderWindow>& state) {
                 auto s = weak.lock();
                 LPWSTR uri = nullptr;
                 bool allowed = s && !s->closed && SUCCEEDED(args->get_Uri(&uri)) &&
-                    uri && s->url == uri;
+                    isAllowedProviderNavigationUri(s->url, uri);
                 CoTaskMemFree(uri);
                 return args->put_Cancel(allowed ? FALSE : TRUE);
             }).Get(), &token))) return E_FAIL;
@@ -3355,14 +3364,11 @@ HRESULT configureProviderView(const std::shared_ptr<ProviderWindow>& state) {
             }).Get(), &token))) return E_FAIL;
     if (FAILED(state->view->add_NavigationCompleted(
         Callback<ICoreWebView2NavigationCompletedEventHandler>(
-            [weak](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
+            [weak](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
                 auto s = weak.lock();
                 if (!s || s->closed) return S_OK;
-                BOOL success = FALSE;
-                if (SUCCEEDED(args->get_IsSuccess(&success)) && success) {
-                    s->loaded = true;
-                    KillTimer(s->hwnd, kProviderInitTimer);
-                } else if (!s->loaded) s->fail();
+                s->loaded = true;
+                KillTimer(s->hwnd, kProviderInitTimer);
                 return S_OK;
             }).Get(), &token))) return E_FAIL;
     state->resize();
