@@ -194,7 +194,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             (bufferedSeconds / 10f).coerceIn(0f, 1f)
         }
     }
-    val shouldFilterHlsAds = !isP2pPlaybackActive && !isLiveTvPlayback &&
+    val shouldFilterHlsAds = !isP2pPlaybackActive &&
         activeSourceUrl.startsWith("https://", ignoreCase = true) &&
         (activeStreamType.equals("hls", ignoreCase = true) ||
             activeSourceUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
