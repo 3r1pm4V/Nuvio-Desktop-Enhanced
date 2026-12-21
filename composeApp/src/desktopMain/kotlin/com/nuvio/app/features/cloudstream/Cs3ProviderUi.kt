@@ -303,7 +303,9 @@ internal fun ProviderResolveDialog(
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(listOfNotNull(providerName(activeDetail.providerId), activeDetail.year?.toString(),
-                    activeDetail.type.nuvioType, activeDetail.episodes.size.takeIf { it > 0 }?.let { "$it episodes" })
+                    activeDetail.type.nuvioType,
+                    activeDetail.tmdbId?.let { "TMDb ${it.substringAfter(':')}" },
+                    activeDetail.episodes.size.takeIf { it > 0 }?.let { "$it episodes" })
                     .joinToString(" · "), color = colors.textSecondary)
                 // The episode list and the source list are mutually exclusive. Reset scroll
                 // when changing steps, so a long series can never hide the resolved sources.

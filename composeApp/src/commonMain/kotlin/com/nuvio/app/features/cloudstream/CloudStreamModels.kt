@@ -286,6 +286,7 @@ data class CloudStreamSearchItem(
     val backgroundUrl: String? = null,
     val description: String? = null,
     val year: Int? = null,
+    val originalName: String? = null,
 )
 
 data class CloudStreamEpisode(
@@ -310,6 +311,8 @@ data class CloudStreamLoadItem(
     val ratingPercent: Int? = null,
     val tags: List<String> = emptyList(),
     val episodes: List<CloudStreamEpisode> = emptyList(),
+    val originalName: String? = null,
+    val tmdbId: String? = null,
 )
 
 sealed interface CloudStreamProviderError {

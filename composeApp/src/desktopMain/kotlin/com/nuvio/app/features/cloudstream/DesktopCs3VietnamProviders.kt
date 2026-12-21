@@ -88,6 +88,21 @@ private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.i
 private fun JsonElement.objOrNull(): JsonObject? = this as? JsonObject
 private fun JsonElement.arrOrEmpty(): JsonArray = (this as? JsonArray) ?: JsonArray(emptyList())
 
+private fun parseTmdbCanonicalId(movie: JsonObject, fallbackType: CloudStreamTvType): String? {
+    val tmdb = movie["tmdb"] as? JsonObject ?: return null
+    val rawId = (tmdb["id"] as? JsonPrimitive)?.let { p ->
+        p.intOrNull?.takeIf { it > 0 }?.toString()
+            ?: p.contentOrNull?.trim()?.takeIf { it.matches(Regex("[1-9][0-9]{0,11}")) }
+    } ?: return null
+    val rawType = (tmdb["type"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()
+    val mediaType = when (rawType) {
+        "movie" -> "movie"
+        "tv", "series" -> "tv"
+        else -> if (fallbackType.nuvioType == "movie") "movie" else "tv"
+    }
+    return "$mediaType:$rawId"
+}
+
 /**
  * Ported JVM source adapter for KKPhim (phimapi.com JSON API).
  * Note: KKPhim returns direct HTTPS m3u8 URLs in its detail JSON.
@@ -112,6 +127,7 @@ internal class KkPhimPortSource(
                 type = mapType(obj.str("type")),
                 year = obj.int("year"),
                 posterUrl = normalizeImageUrl(obj.str("poster_url") ?: obj.str("thumb_url")),
+                originalName = obj.str("origin_name"),
             )
         }
     }
@@ -159,6 +175,8 @@ internal class KkPhimPortSource(
             description = movie.str("content"),
             posterUrl = normalizeImageUrl(movie.str("poster_url") ?: movie.str("thumb_url")),
             episodes = episodes,
+            originalName = movie.str("origin_name"),
+            tmdbId = parseTmdbCanonicalId(movie, type),
         )
     }
 
@@ -286,6 +304,7 @@ internal class NguonCPortSource(
                 year = resolveYear(obj),
                 description = obj.ncString("description"),
                 posterUrl = safeHttpsUrlOrNull(obj.ncString("poster_url")) ?: safeHttpsUrlOrNull(obj.ncString("thumb_url")),
+                originalName = obj.ncString("original_name"),
             )
         }
     }
@@ -332,6 +351,8 @@ internal class NguonCPortSource(
             description = movie.ncString("description"),
             posterUrl = safeHttpsUrlOrNull(movie.ncString("poster_url")) ?: safeHttpsUrlOrNull(movie.ncString("thumb_url")),
             episodes = episodes,
+            originalName = movie.ncString("original_name"),
+            tmdbId = parseTmdbCanonicalId(movie, type),
         )
     }
 

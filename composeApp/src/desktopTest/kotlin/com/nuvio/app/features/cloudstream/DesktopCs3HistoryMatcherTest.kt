@@ -61,4 +61,28 @@ class DesktopCs3HistoryMatcherTest {
         val runtime = DesktopCs3Runtime(listOf(Provider(), Provider(id = "other")), StandardTestDispatcher(testScheduler))
         assertIs<DesktopHistoryMatch.Unavailable>(runtime.findHistoryCandidate(row()))
     }
+
+    @Test fun alternativeMatchesByTmdbIdAcrossDifferentTitles() = runTest {
+        val target = object : DesktopCs3Provider {
+            override val id = "kkphim"
+            override suspend fun search(query: String) =
+                if (query.equals("The Invisibles", ignoreCase = true)) {
+                    listOf(CloudStreamSearchItem(id, "biet-doi-tang-hinh", "Biệt Đội Tàng Hình", CloudStreamTvType.TvSeries, year = 2023, originalName = "The Invisibles"))
+                } else emptyList()
+            override suspend fun load(data: String) = CloudStreamLoadItem(
+                id, data, "Biệt Đội Tàng Hình", CloudStreamTvType.TvSeries,
+                year = 2023, originalName = "The Invisibles", tmdbId = "tv:221557",
+                episodes = listOf(CloudStreamEpisode("kk-23", "Tập 23", 1, 23)),
+            )
+            override suspend fun loadLinks(data: String) = emptyList<CloudStreamPlaybackSource>()
+        }
+        val runtime = DesktopCs3Runtime(listOf(target), StandardTestDispatcher(testScheduler))
+        val ep = CloudStreamEpisode("nc-23", "23", 1, 23)
+        val original = CloudStreamLoadItem(
+            "nguonc", "the-invisibles", "The Invisibles", CloudStreamTvType.TvSeries,
+            year = 2023, originalName = "The Invisibles", tmdbId = "tv:221557",
+            episodes = listOf(ep),
+        )
+        assertEquals("kk-23", runtime.findCatalogAlternative(original, ep, "kkphim")?.second?.data)
+    }
 }

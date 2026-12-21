@@ -24,6 +24,7 @@ internal data class PortedSearch(
     val year: Int? = null,
     val description: String? = null,
     val posterUrl: String? = null,
+    val originalName: String? = null,
 )
 
 internal data class PortedTitle(
@@ -34,6 +35,8 @@ internal data class PortedTitle(
     val description: String? = null,
     val posterUrl: String? = null,
     val episodes: List<CloudStreamEpisode> = emptyList(),
+    val originalName: String? = null,
+    val tmdbId: String? = null,
 )
 
 /**
@@ -54,6 +57,7 @@ internal class DesktopCs3PortAdapter(private val api: PortedMainApi) : DesktopCs
             CloudStreamSearchItem(
                 providerId = id, data = row.data, name = row.name, type = row.type,
                 year = row.year, description = row.description, posterUrl = row.posterUrl,
+                originalName = row.originalName,
             )
         }
 
@@ -67,7 +71,7 @@ internal class DesktopCs3PortAdapter(private val api: PortedMainApi) : DesktopCs
         return CloudStreamLoadItem(
             providerId = id, data = title.data, name = title.name, type = title.type,
             year = title.year, description = title.description, posterUrl = title.posterUrl,
-            episodes = title.episodes,
+            episodes = title.episodes, originalName = title.originalName, tmdbId = title.tmdbId,
         )
     }
 
