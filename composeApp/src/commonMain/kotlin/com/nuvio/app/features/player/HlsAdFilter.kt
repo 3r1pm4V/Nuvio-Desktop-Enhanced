@@ -24,13 +24,15 @@ internal object HlsDiscontinuityAdFilter {
                 continue
             }
             if (trimmed.startsWith("#")) {
-                val rewritten = if (trimmed.startsWith("#EXT-X-MEDIA:") && trimmed.contains("URI=\"")) {
-                    uriAttrRegex.replace(line) { match ->
-                        val abs = resolveUrl(baseUrl, match.groupValues[1])
-                        "URI=\"${registerVariant(abs)}\""
-                    }
-                } else {
-                    line
+                val rewritten = when {
+                    trimmed.startsWith("#EXT-X-MEDIA:") && trimmed.contains("URI=\"") ->
+                        uriAttrRegex.replace(line) { match ->
+                            val abs = resolveUrl(baseUrl, match.groupValues[1])
+                            "URI=\"${registerVariant(abs)}\""
+                        }
+                    trimmed.startsWith("#EXT-X-SESSION-KEY:") && trimmed.contains("URI=\"") ->
+                        resolveTagUriAttribute(line, baseUrl)
+                    else -> line
                 }
                 out.append(rewritten).append('\n')
                 expectVariantUrl = trimmed.startsWith("#EXT-X-STREAM-INF")
@@ -46,9 +48,28 @@ internal object HlsDiscontinuityAdFilter {
     }
 
     /**
+     * Resolves all relative segment, #EXT-X-KEY, and #EXT-X-MAP URIs in a media playlist
+     * against [baseUrl] so proxied variants never resolve relative paths against 127.0.0.1.
+     */
+    fun resolveAllMediaUrls(content: String, baseUrl: String): String {
+        val out = StringBuilder(content.length + 256)
+        for (rawLine in content.lineSequence()) {
+            val line = rawLine.trimEnd('\r')
+            val trimmed = line.trim()
+            val resolved = when {
+                trimmed.isEmpty() -> line
+                trimmed.startsWith("#") -> resolveTagUriAttribute(line, baseUrl)
+                else -> resolveUrl(baseUrl, trimmed)
+            }
+            out.append(resolved).append('\n')
+        }
+        return out.toString()
+    }
+
+    /**
      * Returns a filtered media playlist with short mid-roll/pre-roll #EXT-X-DISCONTINUITY
-     * ad blocks removed and all remaining URLs resolved to absolute URLs, or null if
-     * no ad blocks were detected.
+     * ad blocks removed, sticky #EXT-X-KEY / #EXT-X-MAP tags preserved, and all remaining
+     * URLs resolved to absolute URLs, or null if no ad blocks were detected.
      */
     fun filterMediaPlaylist(content: String, baseUrl: String): String? {
         if (!content.contains("#EXT-X-DISCONTINUITY") || !content.contains("#EXTINF:")) return null
@@ -85,6 +106,7 @@ internal object HlsDiscontinuityAdFilter {
                     trimmed.startsWith("#EXT-X-VERSION") ||
                     trimmed.startsWith("#EXT-X-TARGETDURATION") ||
                     trimmed.startsWith("#EXT-X-MEDIA-SEQUENCE") ||
+                    trimmed.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE") ||
                     trimmed.startsWith("#EXT-X-PLAYLIST-TYPE") ||
                     trimmed.startsWith("#EXT-X-INDEPENDENT-SEGMENTS") ||
                     trimmed.startsWith("#EXT-X-ALLOW-CACHE"))
@@ -105,15 +127,45 @@ internal object HlsDiscontinuityAdFilter {
         val maxDuration = blocks.maxOfOrNull { it.durationSec } ?: 0.0
         if (maxDuration < MIN_MAIN_BLOCK_SECONDS) return null
 
-        val kept = mutableListOf<Block>()
+        var activeKeyLine: String? = null
+        var activeMapLine: String? = null
+        val kept = mutableListOf<KeptBlock>()
         var removedCount = 0
+        var removedSinceLastKept = false
+
         blocks.forEachIndexed { index, block ->
             val isAd = block.durationSec in 0.1..MAX_AD_BLOCK_SECONDS &&
                 (index > 0 || block.durationSec <= MAX_PREROLL_AD_SECONDS)
+
+            val blockKeyAtStart = activeKeyLine
+            val blockMapAtStart = activeMapLine
+            var blockDeclaresKey = false
+            var blockDeclaresMap = false
+
+            for (raw in block.lines) {
+                val t = raw.trim()
+                if (t.startsWith("#EXT-X-KEY:")) {
+                    activeKeyLine = resolveTagUriAttribute(raw, baseUrl)
+                    if (!blockDeclaresKey && !isFirstSegmentSeen(block.lines, raw)) blockDeclaresKey = true
+                } else if (t.startsWith("#EXT-X-MAP:")) {
+                    activeMapLine = resolveTagUriAttribute(raw, baseUrl)
+                    if (!blockDeclaresMap && !isFirstSegmentSeen(block.lines, raw)) blockDeclaresMap = true
+                }
+            }
+
             if (isAd) {
                 removedCount++
+                removedSinceLastKept = true
+                // Restore pre-ad key/map if the ad block overrode them with its own key/map.
+                activeKeyLine = blockKeyAtStart
+                activeMapLine = blockMapAtStart
             } else {
-                kept += block
+                kept += KeptBlock(
+                    lines = block.lines,
+                    inheritedKey = if (removedSinceLastKept && !blockDeclaresKey) blockKeyAtStart else null,
+                    inheritedMap = if (removedSinceLastKept && !blockDeclaresMap) blockMapAtStart else null,
+                )
+                removedSinceLastKept = false
             }
         }
         if (removedCount == 0 || kept.isEmpty()) return null
@@ -122,21 +174,13 @@ internal object HlsDiscontinuityAdFilter {
         header.forEach { out.append(it).append('\n') }
         kept.forEachIndexed { idx, block ->
             if (idx > 0) out.append("#EXT-X-DISCONTINUITY\n")
+            block.inheritedKey?.let { out.append(it).append('\n') }
+            block.inheritedMap?.let { out.append(it).append('\n') }
             block.lines.forEach { raw ->
                 val trimmed = raw.trim()
                 val resolvedLine = when {
                     trimmed.isEmpty() -> raw
-                    trimmed.startsWith("#") -> {
-                        if ((trimmed.startsWith("#EXT-X-KEY:") || trimmed.startsWith("#EXT-X-MAP:")) &&
-                            trimmed.contains("URI=\"")
-                        ) {
-                            uriAttrRegex.replace(raw) { match ->
-                                "URI=\"${resolveUrl(baseUrl, match.groupValues[1])}\""
-                            }
-                        } else {
-                            raw
-                        }
-                    }
+                    trimmed.startsWith("#") -> resolveTagUriAttribute(raw, baseUrl)
                     else -> resolveUrl(baseUrl, trimmed)
                 }
                 out.append(resolvedLine).append('\n')
@@ -144,6 +188,27 @@ internal object HlsDiscontinuityAdFilter {
         }
         footer.forEach { out.append(it).append('\n') }
         return out.toString()
+    }
+
+    private fun isFirstSegmentSeen(lines: List<String>, targetLine: String): Boolean {
+        for (raw in lines) {
+            if (raw === targetLine) return false
+            val t = raw.trim()
+            if (t.isNotEmpty() && !t.startsWith("#")) return true
+        }
+        return false
+    }
+
+    private fun resolveTagUriAttribute(line: String, baseUrl: String): String {
+        val trimmed = line.trim()
+        val hasUri = (trimmed.startsWith("#EXT-X-KEY:") ||
+            trimmed.startsWith("#EXT-X-MAP:") ||
+            trimmed.startsWith("#EXT-X-SESSION-KEY:")) &&
+            trimmed.contains("URI=\"")
+        if (!hasUri) return line
+        return uriAttrRegex.replace(line) { match ->
+            "URI=\"${resolveUrl(baseUrl, match.groupValues[1])}\""
+        }
     }
 
     internal fun resolveUrl(baseUrl: String, ref: String): String {
@@ -169,6 +234,7 @@ internal object HlsDiscontinuityAdFilter {
     }
 
     private data class Block(val lines: List<String>, val durationSec: Double)
+    private data class KeptBlock(val lines: List<String>, val inheritedKey: String?, val inheritedMap: String?)
 }
 
 internal expect object HlsAdFilterProxy {

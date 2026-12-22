@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -16,9 +17,9 @@ import kotlinx.coroutines.withContext
 
 internal actual object HlsAdFilterProxy {
     private const val MAX_PLAYLIST_BYTES = 2 * 1024 * 1024
-    private const val CONNECT_TIMEOUT_MS = 8_000
-    private const val READ_TIMEOUT_MS = 8_000
-    private const val MAX_ENTRIES = 32
+    private const val CONNECT_TIMEOUT_MS = 3_500
+    private const val READ_TIMEOUT_MS = 3_500
+    private const val MAX_ENTRIES = 64
 
     private data class Entry(
         val remoteUrl: String,
@@ -55,13 +56,17 @@ internal actual object HlsAdFilterProxy {
                             absUrl
                         }
                     }
-                    val masterId = registerEntry(finalUrl, requestHeaders, rewritten.toByteArray(StandardCharsets.UTF_8))
+                    val masterBytes = rewritten.toByteArray(StandardCharsets.UTF_8)
+                    val masterId = registerEntry(finalUrl, requestHeaders, masterBytes)
                     "http://127.0.0.1:$serverPort/hls/$masterId.m3u8"
                 } else {
                     val filtered = HlsDiscontinuityAdFilter.filterMediaPlaylist(body, finalUrl)
                         ?: return@runCatching url
                     val serverPort = ensureServerStarted()
-                    val id = registerEntry(finalUrl, requestHeaders, filtered.toByteArray(StandardCharsets.UTF_8))
+                    val cached = if (body.contains("#EXT-X-ENDLIST")) {
+                        filtered.toByteArray(StandardCharsets.UTF_8)
+                    } else null
+                    val id = registerEntry(finalUrl, requestHeaders, cached)
                     "http://127.0.0.1:$serverPort/hls/$id.m3u8"
                 }
             }.getOrDefault(url)
@@ -79,6 +84,13 @@ internal actual object HlsAdFilterProxy {
             }
         }
         return id
+    }
+
+    private fun touchEntry(id: String): Entry? = synchronized(lock) {
+        val entry = entries[id] ?: return@synchronized null
+        entryOrder.remove(id)
+        entryOrder.addLast(id)
+        entry
     }
 
     private fun ensureServerStarted(): Int {
@@ -102,19 +114,41 @@ internal actual object HlsAdFilterProxy {
             client.soTimeout = 5_000
             val reader = BufferedReader(InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII))
             val requestLine = reader.readLine() ?: return
-            val path = requestLine.split(' ').getOrNull(1)?.substringBefore('?') ?: return
-            val id = path.removePrefix("/hls/").removeSuffix(".m3u8")
-            val entry = entries[id]
+            // Drain incoming request headers before writing response.
+            while (true) {
+                val h = reader.readLine() ?: break
+                if (h.isEmpty()) break
+            }
+            val parts = requestLine.split(' ')
+            val method = parts.getOrNull(0)?.uppercase() ?: return
             val out = client.getOutputStream()
+            if (method != "GET" && method != "HEAD") {
+                out.write("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+                return
+            }
+            val path = parts.getOrNull(1)?.substringBefore('?') ?: return
+            val id = path.removePrefix("/hls/").removeSuffix(".m3u8")
+            val entry = touchEntry(id)
             if (entry == null) {
                 out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
                 return
             }
             val bytes = entry.cachedBody ?: runCatching {
                 val (finalUrl, raw) = fetchText(entry.remoteUrl, entry.headers) ?: return@runCatching null
-                val bodyText = HlsDiscontinuityAdFilter.filterMediaPlaylist(raw, finalUrl)
-                    ?: HlsDiscontinuityAdFilter.rewriteMasterPlaylist(raw, finalUrl) { it }
-                bodyText.toByteArray(StandardCharsets.UTF_8).also { entry.cachedBody = it }
+                val bodyText = if (HlsDiscontinuityAdFilter.isMasterPlaylist(raw)) {
+                    HlsDiscontinuityAdFilter.rewriteMasterPlaylist(raw, finalUrl) { absUrl ->
+                        if (absUrl.startsWith("https://", ignoreCase = true)) {
+                            val childId = registerEntry(absUrl, entry.headers, cached = null)
+                            "http://127.0.0.1:$port/hls/$childId.m3u8"
+                        } else absUrl
+                    }
+                } else {
+                    HlsDiscontinuityAdFilter.filterMediaPlaylist(raw, finalUrl)
+                        ?: HlsDiscontinuityAdFilter.resolveAllMediaUrls(raw, finalUrl)
+                }
+                bodyText.toByteArray(StandardCharsets.UTF_8).also {
+                    if (raw.contains("#EXT-X-ENDLIST")) entry.cachedBody = it
+                }
             }.getOrNull()
             if (bytes == null) {
                 out.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
@@ -127,7 +161,7 @@ internal actual object HlsAdFilterProxy {
                 append("Connection: close\r\n\r\n")
             }
             out.write(header.toByteArray(StandardCharsets.US_ASCII))
-            out.write(bytes)
+            if (method == "GET") out.write(bytes)
             out.flush()
         }
     }
@@ -140,7 +174,9 @@ internal actual object HlsAdFilterProxy {
             requestMethod = "GET"
             setRequestProperty("Accept", "application/vnd.apple.mpegurl, */*")
             headers.forEach { (k, v) ->
-                if (!k.equals("Host", ignoreCase = true)) setRequestProperty(k, v)
+                if (!k.equals("Host", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
+                    setRequestProperty(k, v)
+                }
             }
         }
         return try {
@@ -149,7 +185,7 @@ internal actual object HlsAdFilterProxy {
             val finalUrl = conn.url?.toString() ?: url
             if (!finalUrl.startsWith("https://", ignoreCase = true)) return null
             val bytes = conn.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
+                val out = ByteArrayOutputStream()
                 val buf = ByteArray(8192)
                 var total = 0
                 while (true) {

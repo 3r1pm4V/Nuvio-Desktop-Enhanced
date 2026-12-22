@@ -1037,11 +1037,11 @@ fun HomeScreen(
         if (hasCollections) tabs.putIfAbsent("__collections__", "Collections")
         tabs.entries.map { it.key to it.value }
     }
-    if (selectedHomeAddon != null && availableHomeAddonTabs.none { it.first == selectedHomeAddon }) {
-        selectedHomeAddon = null
+    val effectiveSelectedAddon = selectedHomeAddon?.takeIf { key ->
+        availableHomeAddonTabs.any { it.first == key }
     }
-    val selectedAddonCatalogs = remember(keyedEnabledHomeItems, sectionsMap, selectedHomeAddon) {
-        val addon = selectedHomeAddon
+    val selectedAddonCatalogs = remember(keyedEnabledHomeItems, sectionsMap, effectiveSelectedAddon) {
+        val addon = effectiveSelectedAddon
         if (addon == null || addon == "__collections__") {
             emptyList()
         } else {
@@ -1055,11 +1055,11 @@ fun HomeScreen(
             }.distinctBy { it.first }
         }
     }
-    if (selectedHomeCatalogKey != null && selectedAddonCatalogs.none { it.first == selectedHomeCatalogKey }) {
-        selectedHomeCatalogKey = null
+    val effectiveSelectedCatalogKey = selectedHomeCatalogKey?.takeIf { key ->
+        selectedAddonCatalogs.any { it.first == key }
     }
-    val filteredHomeItems = remember(keyedEnabledHomeItems, sectionsMap, selectedHomeAddon, selectedHomeCatalogKey) {
-        when (val addon = selectedHomeAddon) {
+    val filteredHomeItems = remember(keyedEnabledHomeItems, sectionsMap, effectiveSelectedAddon, effectiveSelectedCatalogKey) {
+        when (val addon = effectiveSelectedAddon) {
             null -> keyedEnabledHomeItems
             "__collections__" -> keyedEnabledHomeItems.filter { it.value.isCollection }
             else -> keyedEnabledHomeItems.filter { keyed ->
@@ -1067,7 +1067,7 @@ fun HomeScreen(
                 if (item.isCollection) return@filter false
                 val section = sectionsMap[item.key] ?: return@filter false
                 section.addonName.trim() == addon &&
-                    (selectedHomeCatalogKey == null || section.key == selectedHomeCatalogKey)
+                    (effectiveSelectedCatalogKey == null || section.key == effectiveSelectedCatalogKey)
             }
         }
     }
@@ -1442,14 +1442,14 @@ fun HomeScreen(
                         item(key = "home_addon_filter_bar", contentType = "filter_bar") {
                             HomeAddonFilterBar(
                                 addonTabs = availableHomeAddonTabs,
-                                selectedAddon = selectedHomeAddon,
+                                selectedAddon = effectiveSelectedAddon,
                                 onSelectAddon = { next ->
-                                    selectedHomeAddon = if (selectedHomeAddon == next) null else next
+                                    selectedHomeAddon = if (effectiveSelectedAddon == next) null else next
                                 },
                                 catalogTabs = selectedAddonCatalogs,
-                                selectedCatalogKey = selectedHomeCatalogKey,
+                                selectedCatalogKey = effectiveSelectedCatalogKey,
                                 onSelectCatalog = { next ->
-                                    selectedHomeCatalogKey = if (selectedHomeCatalogKey == next) null else next
+                                    selectedHomeCatalogKey = if (effectiveSelectedCatalogKey == next) null else next
                                 },
                                 horizontalPadding = homeSectionPadding,
                             )

@@ -3,10 +3,12 @@ package com.nuvio.app.features.cloudstream
 import java.text.Normalizer
 import java.util.Locale
 
+private val multiSpaceRegex = Regex("\\s+")
+
 // Preserve diacritics and punctuation; normalize only Unicode representation, spaces and case.
 internal fun historyLabel(value: String): String =
     Normalizer.normalize(value.trim(), Normalizer.Form.NFC)
-        .replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+        .replace(multiSpaceRegex, " ").lowercase(Locale.ROOT)
 
 /** A candidate is deliberately NOT a playback descriptor. The title needs human confirmation,
  * since v1 history carries no canonical film ID/year. Never resolve by search-result/list index. */

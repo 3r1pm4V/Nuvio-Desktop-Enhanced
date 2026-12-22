@@ -3318,7 +3318,8 @@ bool isAllowedProviderNavigationUri(const std::wstring& initialUrl, const wchar_
     if (!uri || !*uri) return false;
     if (initialUrl == uri) return true;
     static const std::wregex allowedStreamCHost(
-        LR"(https://([a-zA-Z0-9-]+\.)?streamc\.xyz(/.*)?)"
+        LR"(https://([a-zA-Z0-9-]+\.)?streamc\.xyz(/.*)?)",
+        std::regex_constants::icase
     );
     return std::regex_match(uri, allowedStreamCHost);
 }
