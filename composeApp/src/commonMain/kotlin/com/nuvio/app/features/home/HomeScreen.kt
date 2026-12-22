@@ -1,6 +1,7 @@
 package com.nuvio.app.features.home
 
 import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +37,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1539,7 +1542,10 @@ private fun HomeAddonFilterBar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (addonTabs.size >= 2) {
+            val addonListState = rememberLazyListState()
             LazyRow(
+                state = addonListState,
+                modifier = Modifier.desktopHorizontalDragScroll(addonListState),
                 contentPadding = PaddingValues(horizontal = horizontalPadding),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1562,7 +1568,10 @@ private fun HomeAddonFilterBar(
             }
         }
         if (catalogTabs.size >= 2) {
+            val catalogListState = rememberLazyListState()
             LazyRow(
+                state = catalogListState,
+                modifier = Modifier.desktopHorizontalDragScroll(catalogListState),
                 contentPadding = PaddingValues(horizontal = horizontalPadding),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1586,6 +1595,16 @@ private fun HomeAddonFilterBar(
         }
     }
 }
+
+private fun Modifier.desktopHorizontalDragScroll(listState: LazyListState): Modifier =
+    if (!isDesktop) this else pointerInput(listState) {
+        detectHorizontalDragGestures { change, dragAmount ->
+            if (change.type == PointerType.Mouse) {
+                listState.dispatchRawDelta(-dragAmount)
+                change.consume()
+            }
+        }
+    }
 
 private fun LazyListScope.homeContinueWatchingSections(
     preferences: ContinueWatchingPreferencesUiState,
