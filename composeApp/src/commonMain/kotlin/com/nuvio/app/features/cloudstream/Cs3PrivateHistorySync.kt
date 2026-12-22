@@ -32,8 +32,11 @@ internal data class Cs3HistoryState(
     val scopeKey: String? = null,
     val rows: List<Cs3HistoryRow> = emptyList(),
 ) {
-    fun visibleRows(profileId: Int): List<Cs3HistoryRow> =
-        if (scopeKey != null && scopeKey == Cs3HistorySync.activeScope(profileId)) rows else emptyList()
+    fun visibleRows(profileId: Int): List<Cs3HistoryRow> {
+        if (scopeKey == null || scopeKey != Cs3HistorySync.activeScope(profileId)) return emptyList()
+        val dismissed = Cs3HistorySync.dismissedDisplaySnapshot()
+        return if (dismissed.isEmpty()) rows else rows.filterNot { (it.title_key to it.episode_key) in dismissed }
+    }
 }
 
 internal object Cs3HistorySync {
@@ -46,6 +49,22 @@ internal object Cs3HistorySync {
     private var jobScope: String? = null
     // If the OS vault cannot be cleared, block restoration in this process and report the failure.
     private val blocked = mutableSetOf<String>()
+    private val dismissedLock = Any()
+    private val dismissedDisplayKeys = mutableSetOf<Pair<String, String>>()
+
+    internal fun dismissedDisplaySnapshot(): Set<Pair<String, String>> =
+        synchronized(dismissedLock) { dismissedDisplayKeys.toSet() }
+
+    internal fun dismissDisplayItem(parentMetaId: String, videoId: String) {
+        if (!Cs3HistoryIdentity.isDisplay(parentMetaId)) return
+        val key = parentMetaId.removePrefix("cs3history:") to videoId.removePrefix("cs3history:")
+        synchronized(dismissedLock) { dismissedDisplayKeys.add(key) }
+        val current = _state.value
+        val filtered = current.rows.filterNot { (it.title_key to it.episode_key) == key }
+        if (filtered.size != current.rows.size) {
+            _state.value = current.copy(rows = filtered)
+        }
+    }
 
     internal fun activeScope(profileId: Int): String? {
         val user = AuthRepository.state.value as? AuthState.Authenticated ?: return null

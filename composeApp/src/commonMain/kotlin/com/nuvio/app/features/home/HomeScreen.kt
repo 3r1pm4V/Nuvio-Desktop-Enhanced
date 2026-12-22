@@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -672,12 +674,17 @@ fun HomeScreen(
         if (group != null && group.members.size > 1) selectedCs3Group = item.parentMetaId to item.videoId
         else openHistoryMember(item)
     }
+    val removeHistoryMember: (ContinueWatchingItem) -> Unit = { member ->
+        if (Cs3HistoryIdentity.isDisplay(member.parentMetaId)) {
+            Cs3HistorySync.dismissDisplayItem(member.parentMetaId, member.videoId)
+        } else {
+            WatchProgressRepository.removeProgress(contentId = member.parentMetaId)
+        }
+    }
     val safeCs3LongPress: (ContinueWatchingItem) -> Unit = { item ->
         val group = cs3Groups.firstOrNull { it.representative == item }
         if (group != null && group.members.size > 1) selectedCs3Group = item.parentMetaId to item.videoId
-        else if (Cs3HistoryIdentity.isDisplay(item.parentMetaId) || Cs3HistoryIdentity.isLocal(item.parentMetaId)) {
-            NuvioToastController.show("This CS3 history entry is display-only.")
-        } else onContinueWatchingLongPress?.invoke(item)
+        else onContinueWatchingLongPress?.invoke(item)
     }
     if (selectedGroup != null && selectedGroup.members.size > 1) {
         val colors = MaterialTheme.nuvio.colors
@@ -695,16 +702,37 @@ fun HomeScreen(
                             val elapsed = member.resumePositionMs / 1000L
                             val minutes = elapsed / 60
                             val seconds = elapsed % 60
-                            TextButton(onClick = {
-                                selectedCs3Group = null
-                                openHistoryMember(member)
-                            }) {
-                                Text(cs3ContinueWatchingSource(member, watchProgressUiState.entries, privateRows) +
-                                    " · " + minutes + "m " + seconds + "s", color = colors.textPrimary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        selectedCs3Group = null
+                                        openHistoryMember(member)
+                                    },
+                                ) {
+                                    Text(cs3ContinueWatchingSource(member, watchProgressUiState.entries, privateRows) +
+                                        " · " + minutes + "m " + seconds + "s", color = colors.textPrimary)
+                                }
+                                TextButton(onClick = {
+                                    val remaining = selectedGroup.members.size - 1
+                                    removeHistoryMember(member)
+                                    if (remaining <= 0) selectedCs3Group = null
+                                }) {
+                                    Text("Remove", color = colors.textSecondary)
+                                }
                             }
                         }
                     }
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    selectedGroup.members.forEach(removeHistoryMember)
+                    selectedCs3Group = null
+                }) { Text("Remove all", color = colors.textSecondary) }
             },
             confirmButton = {
                 TextButton(onClick = { selectedCs3Group = null }) { Text("Close", color = colors.textPrimary) }
