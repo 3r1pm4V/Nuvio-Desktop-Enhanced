@@ -2,11 +2,17 @@ package com.nuvio.app.features.home
 
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -1011,6 +1017,60 @@ fun HomeScreen(
     val keyedEnabledHomeItems = remember(enabledHomeItems) {
         enabledHomeItems.withDuplicateSafeLazyKeys(HomeCatalogSettingsItem::key)
     }
+    var selectedHomeAddon by remember(activeProfileId) { mutableStateOf<String?>(null) }
+    var selectedHomeCatalogKey by remember(activeProfileId, selectedHomeAddon) { mutableStateOf<String?>(null) }
+    val availableHomeAddonTabs = remember(keyedEnabledHomeItems, sectionsMap, collectionsMap) {
+        val tabs = linkedMapOf<String, String>()
+        var hasCollections = false
+        keyedEnabledHomeItems.forEach { keyed ->
+            val item = keyed.value
+            if (item.isCollection) {
+                if (collectionsMap[item.key] != null) hasCollections = true
+            } else {
+                val section = sectionsMap[item.key]
+                if (section != null && section.items.isNotEmpty()) {
+                    val addon = section.addonName.trim()
+                    if (addon.isNotEmpty()) tabs.putIfAbsent(addon, addon)
+                }
+            }
+        }
+        if (hasCollections) tabs.putIfAbsent("__collections__", "Collections")
+        tabs.entries.map { it.key to it.value }
+    }
+    if (selectedHomeAddon != null && availableHomeAddonTabs.none { it.first == selectedHomeAddon }) {
+        selectedHomeAddon = null
+    }
+    val selectedAddonCatalogs = remember(keyedEnabledHomeItems, sectionsMap, selectedHomeAddon) {
+        val addon = selectedHomeAddon
+        if (addon == null || addon == "__collections__") {
+            emptyList()
+        } else {
+            keyedEnabledHomeItems.mapNotNull { keyed ->
+                val item = keyed.value
+                if (item.isCollection) return@mapNotNull null
+                val section = sectionsMap[item.key] ?: return@mapNotNull null
+                if (section.items.isNotEmpty() && section.addonName.trim() == addon) {
+                    section.key to section.title
+                } else null
+            }.distinctBy { it.first }
+        }
+    }
+    if (selectedHomeCatalogKey != null && selectedAddonCatalogs.none { it.first == selectedHomeCatalogKey }) {
+        selectedHomeCatalogKey = null
+    }
+    val filteredHomeItems = remember(keyedEnabledHomeItems, sectionsMap, selectedHomeAddon, selectedHomeCatalogKey) {
+        when (val addon = selectedHomeAddon) {
+            null -> keyedEnabledHomeItems
+            "__collections__" -> keyedEnabledHomeItems.filter { it.value.isCollection }
+            else -> keyedEnabledHomeItems.filter { keyed ->
+                val item = keyed.value
+                if (item.isCollection) return@filter false
+                val section = sectionsMap[item.key] ?: return@filter false
+                section.addonName.trim() == addon &&
+                    (selectedHomeCatalogKey == null || section.key == selectedHomeCatalogKey)
+            }
+        }
+    }
     val resolvedBadgeInputs = remember(activeProfileId, effectiveWatchProgressSource) {
         mutableStateOf<Triple<WatchedUiState, List<WatchProgressEntry>, String>?>(null)
     }
@@ -1378,7 +1438,25 @@ fun HomeScreen(
                         disintegrationRequest = continueWatchingDisintegrationRequest,
                     )
 
-                    keyedEnabledHomeItems.forEach { keyedSettingsItem ->
+                    if (availableHomeAddonTabs.size >= 2 || selectedAddonCatalogs.size >= 2) {
+                        item(key = "home_addon_filter_bar", contentType = "filter_bar") {
+                            HomeAddonFilterBar(
+                                addonTabs = availableHomeAddonTabs,
+                                selectedAddon = selectedHomeAddon,
+                                onSelectAddon = { next ->
+                                    selectedHomeAddon = if (selectedHomeAddon == next) null else next
+                                },
+                                catalogTabs = selectedAddonCatalogs,
+                                selectedCatalogKey = selectedHomeCatalogKey,
+                                onSelectCatalog = { next ->
+                                    selectedHomeCatalogKey = if (selectedHomeCatalogKey == next) null else next
+                                },
+                                horizontalPadding = homeSectionPadding,
+                            )
+                        }
+                    }
+
+                    filteredHomeItems.forEach { keyedSettingsItem ->
                         val settingsItem = keyedSettingsItem.value
                         if (settingsItem.isCollection) {
                             val collection = collectionsMap[settingsItem.key]
@@ -1433,6 +1511,76 @@ fun HomeScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAddonFilterBar(
+    addonTabs: List<Pair<String, String>>,
+    selectedAddon: String?,
+    onSelectAddon: (String?) -> Unit,
+    catalogTabs: List<Pair<String, String>>,
+    selectedCatalogKey: String?,
+    onSelectCatalog: (String?) -> Unit,
+    horizontalPadding: Dp,
+) {
+    val colors = MaterialTheme.nuvio.colors
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = colors.surfaceElevated,
+        labelColor = colors.textSecondary,
+        selectedContainerColor = MaterialTheme.colorScheme.primary,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+    )
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (addonTabs.size >= 2) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = horizontalPadding),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "addon_all") {
+                    FilterChip(
+                        selected = selectedAddon == null,
+                        onClick = { onSelectAddon(null) },
+                        label = { Text("All") },
+                        colors = chipColors,
+                    )
+                }
+                items(addonTabs, key = { it.first }) { (id, label) ->
+                    FilterChip(
+                        selected = selectedAddon == id,
+                        onClick = { onSelectAddon(id) },
+                        label = { Text(label) },
+                        colors = chipColors,
+                    )
+                }
+            }
+        }
+        if (catalogTabs.size >= 2) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = horizontalPadding),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "catalog_all") {
+                    FilterChip(
+                        selected = selectedCatalogKey == null,
+                        onClick = { onSelectCatalog(null) },
+                        label = { Text("All") },
+                        colors = chipColors,
+                    )
+                }
+                items(catalogTabs, key = { it.first }) { (key, title) ->
+                    FilterChip(
+                        selected = selectedCatalogKey == key,
+                        onClick = { onSelectCatalog(key) },
+                        label = { Text(title) },
+                        colors = chipColors,
+                    )
                 }
             }
         }
