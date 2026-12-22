@@ -56,22 +56,27 @@ internal object DesktopCs3ProviderHttp {
 private val providerJson = Json { ignoreUnknownKeys = true; isLenient = true }
 private val episodeNumberRegex = Regex("""(?i)(?:tập|tap|episode|ep\.?)\s*0*(\d{1,4})""")
 private val plainNumberRegex = Regex("""^0*(\d{1,4})$""")
+private val slugEpisodeRegex = Regex("""(?i)(?:tap|ep)-0*(\d{1,4})""")
+private val whitespaceDashRegex = Regex("\\s+")
+private val validSlugRegex = Regex("[A-Za-z0-9_-]{1,300}")
+private val tmdbNumericIdRegex = Regex("[1-9][0-9]{0,11}")
+private val yearFourDigitsRegex = Regex("\\d{4}")
 
 private fun parseEpisodeNumber(name: String, slug: String): Int? {
     val cleanName = name.trim()
     episodeNumberRegex.find(cleanName)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
     plainNumberRegex.matchEntire(cleanName)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
     val cleanSlug = slug.trim()
-    Regex("""(?i)(?:tap|ep)-0*(\d{1,4})""").find(cleanSlug)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+    slugEpisodeRegex.find(cleanSlug)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
     return null
 }
 
 private fun normalizeEpisodeKey(name: String, slug: String, fallbackIndex: Int): String {
     val raw = slug.trim().ifBlank { name.trim() }.ifBlank { "ep-$fallbackIndex" }
-    return raw.lowercase().replace(Regex("\\s+"), "-")
+    return raw.lowercase().replace(whitespaceDashRegex, "-")
 }
 
-private fun validProviderSlug(value: String): Boolean = value.matches(Regex("[A-Za-z0-9_-]{1,300}"))
+private fun validProviderSlug(value: String): Boolean = value.matches(validSlugRegex)
 
 private fun safeHttpsUrlOrNull(raw: String?): String? {
     val value = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -92,7 +97,7 @@ private fun parseTmdbCanonicalId(movie: JsonObject, fallbackType: CloudStreamTvT
     val tmdb = movie["tmdb"] as? JsonObject ?: return null
     val rawId = (tmdb["id"] as? JsonPrimitive)?.let { p ->
         p.intOrNull?.takeIf { it > 0 }?.toString()
-            ?: p.contentOrNull?.trim()?.takeIf { it.matches(Regex("[1-9][0-9]{0,11}")) }
+            ?: p.contentOrNull?.trim()?.takeIf { it.matches(tmdbNumericIdRegex) }
     } ?: return null
     val rawType = (tmdb["type"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()
     val mediaType = when (rawType) {
@@ -433,7 +438,7 @@ internal class NguonCPortSource(
         return providerJson.parseToJsonElement(fetch("https://phim.nguonc.com/api/film/$slug")).jsonObject
     }
 
-    private fun validSlug(value: String): Boolean = value.matches(Regex("[A-Za-z0-9_-]{1,300}"))
+    private fun validSlug(value: String): Boolean = value.matches(validSlugRegex)
 
     // CS3's DTO has category lists and totalEpisodes, but no guaranteed top-level year.
     private fun categoryNames(movie: JsonObject): List<String> =
@@ -446,7 +451,7 @@ internal class NguonCPortSource(
         fun plausible(year: Int?) = year?.takeIf { it in 1888..2100 }
         plausible((movie["year"] as? JsonPrimitive)?.intOrNull)?.let { return it }
         return categoryNames(movie).mapNotNull { label ->
-            label.takeIf { it.matches(Regex("\\d{4}")) }?.toIntOrNull()?.let(::plausible)
+            label.takeIf { it.matches(yearFourDigitsRegex) }?.toIntOrNull()?.let(::plausible)
         }.distinct().singleOrNull()
     }
 

@@ -2518,6 +2518,8 @@ LRESULT CALLBACK messageWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             if (player && wParam == NUVIO_TIMER_ID) player->onTimer();
             return 0;
         case WM_NCDESTROY:
+            gDwmChromeColors.erase(hwnd);
+            gBorderlessFullscreenStates.erase(hwnd);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return 0;
         default:
@@ -2559,6 +2561,8 @@ LRESULT CALLBACK containerWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPA
             return 1;
         }
         case WM_NCDESTROY:
+            gDwmChromeColors.erase(hwnd);
+            gBorderlessFullscreenStates.erase(hwnd);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return 0;
         default:

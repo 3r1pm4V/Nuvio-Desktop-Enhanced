@@ -156,14 +156,15 @@ internal object HlsDiscontinuityAdFilter {
             if (isAd) {
                 removedCount++
                 removedSinceLastKept = true
-                // Restore pre-ad key/map if the ad block overrode them with its own key/map.
-                activeKeyLine = blockKeyAtStart
-                activeMapLine = blockMapAtStart
+                // Keep initial key/map if declared before the first kept block (e.g. pre-roll),
+                // otherwise restore the pre-ad main stream key/map.
+                if (blockKeyAtStart != null) activeKeyLine = blockKeyAtStart
+                if (blockMapAtStart != null) activeMapLine = blockMapAtStart
             } else {
                 kept += KeptBlock(
                     lines = block.lines,
-                    inheritedKey = if (removedSinceLastKept && !blockDeclaresKey) blockKeyAtStart else null,
-                    inheritedMap = if (removedSinceLastKept && !blockDeclaresMap) blockMapAtStart else null,
+                    inheritedKey = if (removedSinceLastKept && !blockDeclaresKey) activeKeyLine else null,
+                    inheritedMap = if (removedSinceLastKept && !blockDeclaresMap) activeMapLine else null,
                 )
                 removedSinceLastKept = false
             }
@@ -203,6 +204,8 @@ internal object HlsDiscontinuityAdFilter {
         val trimmed = line.trim()
         val hasUri = (trimmed.startsWith("#EXT-X-KEY:") ||
             trimmed.startsWith("#EXT-X-MAP:") ||
+            trimmed.startsWith("#EXT-X-PART:") ||
+            trimmed.startsWith("#EXT-X-PRELOAD-HINT:") ||
             trimmed.startsWith("#EXT-X-SESSION-KEY:")) &&
             trimmed.contains("URI=\"")
         if (!hasUri) return line

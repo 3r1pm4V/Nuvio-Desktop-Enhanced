@@ -1,7 +1,10 @@
 package com.nuvio.app.features.home
 
 import androidx.compose.foundation.MutatePriority
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -1598,10 +1602,21 @@ private fun HomeAddonFilterBar(
 
 private fun Modifier.desktopHorizontalDragScroll(listState: LazyListState): Modifier =
     if (!isDesktop) this else pointerInput(listState) {
-        detectHorizontalDragGestures { change, dragAmount ->
-            if (change.type == PointerType.Mouse) {
-                listState.dispatchRawDelta(-dragAmount)
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.type != PointerType.Mouse) return@awaitEachGesture
+            var overSlop = 0f
+            val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                overSlop = over
                 change.consume()
+            } ?: return@awaitEachGesture
+            if (overSlop != 0f) listState.dispatchRawDelta(-overSlop)
+            horizontalDrag(drag.id) { change ->
+                val dragAmount = change.positionChange().x
+                if (dragAmount != 0f) {
+                    listState.dispatchRawDelta(-dragAmount)
+                    change.consume()
+                }
             }
         }
     }

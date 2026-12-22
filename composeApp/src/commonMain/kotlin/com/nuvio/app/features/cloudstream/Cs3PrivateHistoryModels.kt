@@ -8,15 +8,18 @@ import kotlinx.serialization.Serializable
 // These are display-only history references, never a playback route or a provider identity.
 internal object Cs3HistoryIdentity {
     private val localPattern = Regex("cs3local:[0-9a-f]{64}")
+    private val portedSkyPattern = Regex("cs3port:sky-[0-9a-f]{32}:[0-9a-f]{64}(:[0-9]+:[0-9]+)?")
+    private val portedDirectPattern = Regex("cs3port:(kkphim|nguonc):[a-zA-Z0-9_-]{1,300}")
+    private val seasonEpisodeSuffixPattern = Regex("[0-9]+:[0-9]+")
     fun isLocal(id: String) = localPattern.matches(id)
     fun isDisplay(id: String) = id.startsWith("cs3history:")
-    fun isPorted(id: String) = id.startsWith("cs3port:kkphim:") || id.startsWith("cs3port:nguonc:") || Regex("cs3port:sky-[0-9a-f]{32}:[0-9a-f]{64}(:[0-9]+:[0-9]+)?").matches(id)
-    fun portedTitleKey(id: String): String? = id.takeIf { Regex("cs3port:(kkphim|nguonc):[a-zA-Z0-9_-]{1,300}").matches(it) }?.let {
+    fun isPorted(id: String) = id.startsWith("cs3port:kkphim:") || id.startsWith("cs3port:nguonc:") || portedSkyPattern.matches(id)
+    fun portedTitleKey(id: String): String? = id.takeIf { portedDirectPattern.matches(it) }?.let {
         sha256Hex(("cs3-history-ported-title-v1:" + it).encodeToByteArray())
     }
     fun portedEpisodeKey(parent: String, video: String): String? =
         if (portedTitleKey(parent) != null && (video == parent ||
-                (video.startsWith(parent + ":") && Regex("[0-9]+:[0-9]+").matches(video.removePrefix(parent + ":")))))
+                (video.startsWith(parent + ":") && seasonEpisodeSuffixPattern.matches(video.removePrefix(parent + ":")))))
             sha256Hex(("cs3-history-ported-episode-v1:" + parent + ":" + video).encodeToByteArray())
         else null
     fun titleKey(id: String): String? = id.takeIf(::isLocal)?.let {
@@ -120,9 +123,11 @@ private fun cleanLabel(value: String?, max: Int): String? = value?.trim()?.take(
 
 // Restrict to ordinary HTTPS image paths, never share query parameters or credentials.
 private val artworkPattern = Regex("https://[A-Za-z0-9.-]+/[A-Za-z0-9_./%+~@!(),=-]+", RegexOption.IGNORE_CASE)
+private val artworkHostPattern = Regex("[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+private val historyWhitespaceRegex = Regex("\\s+")
 private fun publicArtwork(value: String?): String? = value?.takeIf {
     it.length <= 500 && artworkPattern.matches(it) &&
-        Regex("[A-Za-z0-9.-]+\\.[A-Za-z]{2,}").matches(it.substringAfter("://").substringBefore('/')) &&
+        artworkHostPattern.matches(it.substringAfter("://").substringBefore('/')) &&
         listOf(".local", ".internal", ".lan", ".localhost").none { suffix ->
             it.substringAfter("://").substringBefore('/').endsWith(suffix, ignoreCase = true)
         } &&
@@ -142,7 +147,7 @@ private fun Cs3HistoryRow.displayKey(): Cs3DisplayKey? {
     val artwork = poster ?: return null
     if (content_type == "series" && (season == null || episode == null)) return null
     if (content_type == "movie" && (season != null || episode != null)) return null
-    fun normalize(value: String) = value.trim().replace(Regex("\\s+"), " ").lowercase()
+    fun normalize(value: String) = value.trim().replace(historyWhitespaceRegex, " ").lowercase()
     return Cs3DisplayKey(normalize(label), normalize(title), content_type, season, episode, artwork)
 }
 
@@ -203,7 +208,7 @@ internal fun groupCs3ContinueWatching(
     items.forEachIndexed { index, item ->
         val cs3 = Cs3HistoryIdentity.isPorted(item.parentMetaId) ||
             Cs3HistoryIdentity.isLocal(item.parentMetaId) || Cs3HistoryIdentity.isDisplay(item.parentMetaId)
-        val title = item.title.trim().replace(Regex("\\s+"), " ").lowercase()
+        val title = item.title.trim().replace(historyWhitespaceRegex, " ").lowercase()
         val canGroup = cs3 && !item.isNextUp && !item.isPremiere && !item.isReleaseAlert &&
             title.isNotBlank() && !title.startsWith("cs3") &&
             ((item.parentMetaType == "series" && item.seasonNumber != null && item.episodeNumber != null) ||
@@ -245,7 +250,7 @@ private fun cs3ContinueWatchingProvider(
         Cs3HistoryIdentity.isPorted(item.parentMetaId) -> item.parentMetaId.substringAfter(':').substringBefore(':')
         else -> entries.firstOrNull { it.parentMetaId == item.parentMetaId && it.videoId == item.videoId }?.providerName
     }
-    return when (val normalized = provider?.trim()?.lowercase()?.replace(Regex("\\s+"), " ")) {
+    return when (val normalized = provider?.trim()?.lowercase()?.replace(historyWhitespaceRegex, " ")) {
         "kkphim", "kk phim" -> "kkphim"
         "nguonc", "nguồn c", "nguon c" -> "nguonc"
         else -> normalized?.takeIf { it.isNotBlank() }
