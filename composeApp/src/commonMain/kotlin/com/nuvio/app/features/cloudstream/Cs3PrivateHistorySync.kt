@@ -5,6 +5,7 @@ import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.isInvalidRefreshError
 import com.nuvio.app.core.auth.isInvalidSessionError
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.Auth
@@ -34,8 +35,12 @@ internal data class Cs3HistoryState(
 ) {
     fun visibleRows(profileId: Int): List<Cs3HistoryRow> {
         if (scopeKey == null || scopeKey != Cs3HistorySync.activeScope(profileId)) return emptyList()
-        val dismissed = Cs3HistorySync.dismissedDisplaySnapshot()
-        return if (dismissed.isEmpty()) rows else rows.filterNot { (it.title_key to it.episode_key) in dismissed }
+        val dismissedTitles = Cs3HistorySync.dismissedTitleTimestampsSnapshot()
+        if (dismissedTitles.isEmpty()) return rows
+        return rows.filterNot { row ->
+            val dismissedAt = dismissedTitles[row.title_key] ?: return@filterNot false
+            row.last_watched <= dismissedAt
+        }
     }
 }
 
@@ -49,18 +54,47 @@ internal object Cs3HistorySync {
     private var jobScope: String? = null
     // If the OS vault cannot be cleared, block restoration in this process and report the failure.
     private val blocked = mutableSetOf<String>()
+    private const val DISMISS_PREFIX = "cs3dismiss:"
     private val dismissedLock = Any()
-    private val dismissedDisplayKeys = mutableSetOf<Pair<String, String>>()
+    private val dismissedTitleTimestamps = mutableMapOf<String, Long>()
 
-    internal fun dismissedDisplaySnapshot(): Set<Pair<String, String>> =
-        synchronized(dismissedLock) { dismissedDisplayKeys.toSet() }
+    internal fun dismissedTitleTimestampsSnapshot(): Map<String, Long> {
+        val persisted = ContinueWatchingPreferencesRepository.uiState.value.dismissedNextUpKeys
+        val combined = synchronized(dismissedLock) { HashMap(dismissedTitleTimestamps) }
+        for (raw in persisted) {
+            if (!raw.startsWith(DISMISS_PREFIX)) continue
+            val rest = raw.removePrefix(DISMISS_PREFIX)
+            val sep = rest.lastIndexOf(':')
+            if (sep <= 0) continue
+            val titleKey = rest.substring(0, sep)
+            val ts = rest.substring(sep + 1).toLongOrNull() ?: continue
+            val prev = combined[titleKey]
+            if (prev == null || ts > prev) combined[titleKey] = ts
+        }
+        return combined
+    }
 
-    internal fun dismissDisplayItem(parentMetaId: String, videoId: String) {
-        if (!Cs3HistoryIdentity.isDisplay(parentMetaId)) return
-        val key = parentMetaId.removePrefix("cs3history:") to videoId.removePrefix("cs3history:")
-        synchronized(dismissedLock) { dismissedDisplayKeys.add(key) }
+    internal fun dismissHistoryItem(parentMetaId: String, videoId: String = parentMetaId) {
+        val titleKey = when {
+            Cs3HistoryIdentity.isDisplay(parentMetaId) -> parentMetaId.removePrefix("cs3history:")
+            Cs3HistoryIdentity.isPorted(parentMetaId) -> Cs3HistoryIdentity.portedTitleKey(parentMetaId)
+            Cs3HistoryIdentity.isLocal(parentMetaId) -> Cs3HistoryIdentity.titleKey(parentMetaId)
+            else -> null
+        } ?: return
         val current = _state.value
-        val filtered = current.rows.filterNot { (it.title_key to it.episode_key) == key }
+        val rowMax = current.rows.filter { it.title_key == titleKey }.maxOfOrNull { it.last_watched } ?: 0L
+        val entryMax = WatchProgressRepository.resumeEntryForSeries(parentMetaId)?.lastUpdatedEpochMs
+            ?: WatchProgressRepository.progressForVideo(videoId, parentMetaId)?.lastUpdatedEpochMs
+            ?: 0L
+        val dismissedAt = maxOf(rowMax, entryMax, 1L)
+        synchronized(dismissedLock) {
+            val prev = dismissedTitleTimestamps[titleKey]
+            if (prev == null || dismissedAt > prev) {
+                dismissedTitleTimestamps[titleKey] = dismissedAt
+            }
+        }
+        ContinueWatchingPreferencesRepository.addDismissedNextUpKey("$DISMISS_PREFIX$titleKey:$dismissedAt")
+        val filtered = current.rows.filterNot { it.title_key == titleKey && it.last_watched <= dismissedAt }
         if (filtered.size != current.rows.size) {
             _state.value = current.copy(rows = filtered)
         }

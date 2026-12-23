@@ -1412,10 +1412,11 @@ internal fun MainAppContent(
                         item.nextUpSeedEpisodeNumber,
                     ),
                 )
-            } else if (com.nuvio.app.features.cloudstream.Cs3HistoryIdentity.isDisplay(item.parentMetaId)) {
-                com.nuvio.app.features.cloudstream.Cs3HistorySync.dismissDisplayItem(item.parentMetaId, item.videoId)
             } else {
-                WatchProgressRepository.removeProgress(contentId = item.parentMetaId)
+                com.nuvio.app.features.cloudstream.Cs3HistorySync.dismissHistoryItem(item.parentMetaId, item.videoId)
+                if (!com.nuvio.app.features.cloudstream.Cs3HistoryIdentity.isDisplay(item.parentMetaId)) {
+                    WatchProgressRepository.removeProgress(contentId = item.parentMetaId)
+                }
             }
         }
 

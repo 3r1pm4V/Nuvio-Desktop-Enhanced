@@ -649,7 +649,11 @@ fun HomeScreen(
         )
     }
     val privateCs3History by Cs3HistorySync.state.collectAsStateWithLifecycle()
-    val privateRows = remember(privateCs3History, activeProfileId) { privateCs3History.visibleRows(activeProfileId) }
+    val privateRows = remember(
+        privateCs3History,
+        activeProfileId,
+        continueWatchingPreferences.dismissedNextUpKeys,
+    ) { privateCs3History.visibleRows(activeProfileId) }
     val mergedContinueWatchingItems = remember(nativeContinueWatchingItems, privateRows) {
         mergeCs3HistoryItems(nativeContinueWatchingItems, privateRows, localPlayable = false)
     }
@@ -675,9 +679,8 @@ fun HomeScreen(
         else openHistoryMember(item)
     }
     val removeHistoryMember: (ContinueWatchingItem) -> Unit = { member ->
-        if (Cs3HistoryIdentity.isDisplay(member.parentMetaId)) {
-            Cs3HistorySync.dismissDisplayItem(member.parentMetaId, member.videoId)
-        } else {
+        Cs3HistorySync.dismissHistoryItem(member.parentMetaId, member.videoId)
+        if (!Cs3HistoryIdentity.isDisplay(member.parentMetaId)) {
             WatchProgressRepository.removeProgress(contentId = member.parentMetaId)
         }
     }
