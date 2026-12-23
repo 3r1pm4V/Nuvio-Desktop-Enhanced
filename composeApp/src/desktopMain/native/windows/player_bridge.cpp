@@ -53,6 +53,7 @@ typedef enum mpv_event_id {
     MPV_EVENT_SHUTDOWN = 1,
     MPV_EVENT_LOG_MESSAGE = 2,
     MPV_EVENT_END_FILE = 7,
+    MPV_EVENT_FILE_LOADED = 8,
     MPV_EVENT_VIDEO_RECONFIG = 17,
 } mpv_event_id;
 
@@ -86,6 +87,7 @@ HMODULE gModule = nullptr;
 constexpr UINT WM_NUVIO_TASK = WM_APP + 0x4E50;
 constexpr UINT_PTR NUVIO_TIMER_ID = 0x4E50;
 constexpr int MPV_LOG_LEVEL_ERROR = 20;
+constexpr int MPV_LOG_LEVEL_WARN = 30;
 
 // Caps on waiting for the player's own UI thread during teardown. Exceeding these means that
 // thread is wedged; shutdown gives up rather than blocking the caller forever.
