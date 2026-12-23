@@ -246,4 +246,5 @@ internal expect object HlsAdFilterProxy {
         streamType: String?,
         requestHeaders: Map<String, String> = emptyMap(),
     ): String
+    fun clear()
 }

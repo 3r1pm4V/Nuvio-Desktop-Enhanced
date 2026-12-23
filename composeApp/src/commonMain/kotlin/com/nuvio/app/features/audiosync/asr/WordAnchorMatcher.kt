@@ -384,11 +384,12 @@ internal class WordAnchorMatcher(cues: List<Triple<Long, Long, String>>) {
 
         private val tagPattern = Regex("<[^>]+>|\\{[^}]*\\}")
         private val nonWord = Regex("[^\\p{L}\\p{Nd}']")
+        private val whitespacePattern = Regex("\\s+")
 
         fun normalize(word: String): String = word.lowercase().replace(nonWord, "").trim('\'')
 
         fun tokenize(text: String): List<String> =
-            text.replace(tagPattern, " ").split(Regex("\\s+")).map(::normalize).filter { it.isNotEmpty() }
+            text.replace(tagPattern, " ").split(whitespacePattern).map(::normalize).filter { it.isNotEmpty() }
 
         init {
             check((1..MAX_OCCURRENCES).all { WEIGHT_UNITS % it == 0 })

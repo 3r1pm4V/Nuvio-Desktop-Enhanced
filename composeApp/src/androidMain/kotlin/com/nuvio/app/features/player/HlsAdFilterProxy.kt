@@ -93,6 +93,13 @@ internal actual object HlsAdFilterProxy {
         entry
     }
 
+    actual fun clear() {
+        synchronized(lock) {
+            entries.clear()
+            entryOrder.clear()
+        }
+    }
+
     private fun ensureServerStarted(): Int {
         if (port > 0) return port
         synchronized(lock) {

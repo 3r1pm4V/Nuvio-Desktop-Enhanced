@@ -4,6 +4,20 @@ import kotlin.math.max
 
 object PlayerSubtitleCueParser {
     private val timestampRegex = Regex("""(?:(\d+):)?(\d{1,2}):(\d{2})([.,](\d+))?""")
+    private val ttmlDetectRegex = Regex("""<tt[\s>]""", RegexOption.IGNORE_CASE)
+    private val srtBlockSplitRegex = Regex("""\n\s*\n""")
+    private val assOverrideRegex = Regex("""\{[^}]*}""")
+    private val ttmlParagraphRegex = Regex("""(?is)<p\b([^>]*)>(.*?)</p>""")
+    private val brTagRegex = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+    private val ttmlUnitRegex = Regex("""^([0-9]+(?:\.[0-9]+)?)(ms|h|m|s)$""", RegexOption.IGNORE_CASE)
+    private val inlineTimestampRegex = Regex("""<(?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d+)?>""")
+    private val htmlTagRegex = Regex("""</?[a-zA-Z0-9._-]+(?: [^>]*)?>""")
+    private val horizontalSpaceRegex = Regex("""[ \t]+""")
+    private val commonAttrRegexes = mapOf(
+        "begin" to Regex("""\bbegin\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+        "start" to Regex("""\bstart\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+        "end" to Regex("""\bend\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+    )
 
     fun parse(text: String, sourceUrl: String? = null): List<SubtitleSyncCue> {
         val cleanedText = cleanText(text)
@@ -60,14 +74,14 @@ object PlayerSubtitleCueParser {
                 (sample.contains("[events]") && sample.contains("dialogue:")) ->
                 SubtitleFormatHint.Ass
             sourcePath.endsWith(".ttml") || sourcePath.endsWith(".dfxp") || sourcePath.endsWith(".xml") ||
-                Regex("""<tt[\s>]""", RegexOption.IGNORE_CASE).containsMatchIn(text.take(512)) ->
+                ttmlDetectRegex.containsMatchIn(text.take(512)) ->
                 SubtitleFormatHint.Ttml
             else -> SubtitleFormatHint.Srt
         }
     }
 
     private fun parseSrt(text: String): List<SubtitleSyncCue> {
-        val blocks = text.split(Regex("""\n\s*\n"""))
+        val blocks = text.split(srtBlockSplitRegex)
         val cues = mutableListOf<SubtitleSyncCue>()
         for (block in blocks) {
             val lines = block
@@ -212,7 +226,7 @@ object PlayerSubtitleCueParser {
         if (end - start <= 0) return null
         val body = normalizeCueText(
             parts[textIndex]
-                .replace(Regex("""\{[^}]*}"""), "")
+                .replace(assOverrideRegex, "")
                 .replace("\\N", "\n")
                 .replace("\\n", "\n")
                 .replace("\\h", " ")
@@ -221,7 +235,7 @@ object PlayerSubtitleCueParser {
     }
 
     private fun parseTtml(text: String): List<SubtitleSyncCue> =
-        Regex("""(?is)<p\b([^>]*)>(.*?)</p>""")
+        ttmlParagraphRegex
             .findAll(text)
             .mapNotNull { match ->
                 val attrs = match.groupValues[1]
@@ -234,7 +248,7 @@ object PlayerSubtitleCueParser {
                 if (end - start <= 0) return@mapNotNull null
                 val body = normalizeCueText(
                     match.groupValues[2]
-                        .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+                        .replace(brTagRegex, "\n")
                 )
                 if (body.isBlank()) null else SubtitleSyncCue(startTimeMs = start, endTimeMs = end, text = body)
             }
@@ -248,7 +262,7 @@ object PlayerSubtitleCueParser {
         parseClockTimeWithFrames(cleaned)?.let { return it }
         parseTimestampMs(cleaned)?.let { return it }
 
-        val match = Regex("""^([0-9]+(?:\.[0-9]+)?)(ms|h|m|s)$""", RegexOption.IGNORE_CASE)
+        val match = ttmlUnitRegex
             .matchEntire(cleaned)
             ?: return null
         val value = match.groupValues[1].toDoubleOrNull() ?: return null
@@ -316,7 +330,8 @@ object PlayerSubtitleCueParser {
         indexOfFirst { it.equals(name, ignoreCase = true) }
 
     private fun String.attributeValue(name: String): String? =
-        Regex("""\b${Regex.escape(name)}\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        (commonAttrRegexes[name.lowercase()]
+            ?: Regex("""\b${Regex.escape(name)}\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE))
             .find(this)
             ?.groupValues
             ?.getOrNull(1)
@@ -324,15 +339,15 @@ object PlayerSubtitleCueParser {
 
     private fun normalizeCueText(text: String): String {
         return text
-            .replace(Regex("""<(?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d+)?>"""), "")
-            .replace(Regex("""</?[a-zA-Z0-9._-]+(?: [^>]*)?>"""), "")
+            .replace(inlineTimestampRegex, "")
+            .replace(htmlTagRegex, "")
             .replace("&nbsp;", " ")
             .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
             .lines()
-            .map { it.replace(Regex("""[ \t]+"""), " ").trim() }
+            .map { it.replace(horizontalSpaceRegex, " ").trim() }
             .filter { it.isNotBlank() }
             .joinToString("\n")
     }

@@ -23,6 +23,8 @@ internal class MeasuredLazyListScrollbarAdapter(
     private var itemSizes = IntArray(0)
     private var measuredSizeSum = 0L
     private var measuredCount = 0
+    private var measuredSizeBit = LongArray(0)
+    private var unmeasuredCountBit = IntArray(0)
 
     override val viewportSize: Double
         get() = with(state.layoutInfo) {
@@ -92,16 +94,31 @@ internal class MeasuredLazyListScrollbarAdapter(
             itemSizes = IntArray(layoutInfo.totalItemsCount) { UnmeasuredSize }
             measuredSizeSum = 0L
             measuredCount = 0
+            measuredSizeBit = LongArray(layoutInfo.totalItemsCount + 1)
+            unmeasuredCountBit = IntArray(layoutInfo.totalItemsCount + 1)
+            for (i in 0 until layoutInfo.totalItemsCount) {
+                addBit(unmeasuredCountBit, i, 1)
+            }
         }
         layoutInfo.visibleItemsInfo.forEach { item ->
             if (item.index !in itemSizes.indices) return@forEach
             val previousSize = itemSizes[item.index]
             if (previousSize == UnmeasuredSize) {
                 measuredCount++
-            } else {
+                addBit(unmeasuredCountBit, item.index, -1)
+                addBit(measuredSizeBit, item.index, item.size.toLong())
+            } else if (previousSize != item.size) {
                 measuredSizeSum -= previousSize
+                addBit(measuredSizeBit, item.index, (item.size - previousSize).toLong())
+            } else {
+                itemKeys[item.index] = item.key
+                return@forEach
             }
-            measuredSizeSum += item.size
+            if (previousSize == UnmeasuredSize) {
+                measuredSizeSum += item.size
+            } else {
+                measuredSizeSum += item.size
+            }
             itemSizes[item.index] = item.size
             itemKeys[item.index] = item.key
         }
@@ -122,12 +139,46 @@ internal class MeasuredLazyListScrollbarAdapter(
     }
 
     private fun sizeOfItemsBefore(index: Int): Double {
+        val clamped = index.coerceAtMost(itemSizes.size)
+        if (clamped <= 0) return 0.0
         val estimate = estimatedItemSize()
-        var total = 0.0
-        for (i in 0 until index.coerceAtMost(itemSizes.size)) {
-            total += sizeOf(i, estimate)
+        return queryBit(measuredSizeBit, clamped) + queryBit(unmeasuredCountBit, clamped) * estimate
+    }
+
+    private fun addBit(bit: IntArray, index: Int, delta: Int) {
+        var i = index + 1
+        while (i < bit.size) {
+            bit[i] += delta
+            i += i and -i
         }
-        return total
+    }
+
+    private fun addBit(bit: LongArray, index: Int, delta: Long) {
+        var i = index + 1
+        while (i < bit.size) {
+            bit[i] += delta
+            i += i and -i
+        }
+    }
+
+    private fun queryBit(bit: IntArray, count: Int): Int {
+        var sum = 0
+        var i = count
+        while (i > 0) {
+            sum += bit[i]
+            i -= i and -i
+        }
+        return sum
+    }
+
+    private fun queryBit(bit: LongArray, count: Int): Long {
+        var sum = 0L
+        var i = count
+        while (i > 0) {
+            sum += bit[i]
+            i -= i and -i
+        }
+        return sum
     }
 
     // A pinned sticky header is reported first even though it doesn't scroll with the content.

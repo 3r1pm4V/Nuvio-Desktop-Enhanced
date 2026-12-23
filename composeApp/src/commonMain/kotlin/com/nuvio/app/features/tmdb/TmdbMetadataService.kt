@@ -43,16 +43,22 @@ object TmdbMetadataService {
         }
     }
 
-    private val enrichmentCache = mutableMapOf<String, TmdbEnrichment>()
+    private fun <V> lruMap(maxEntries: Int): MutableMap<String, V> =
+        object : LinkedHashMap<String, V>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean =
+                size > maxEntries
+        }
+
+    private val enrichmentCache = lruMap<TmdbEnrichment>(128)
     private val enrichmentCacheLock = SynchronizedObject()
-    private val episodeCache = mutableMapOf<String, Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>()
-    private val moreLikeThisCache = mutableMapOf<String, List<MetaPreview>>()
-    private val collectionCache = mutableMapOf<String, Pair<String?, List<MetaPreview>>>()
-    private val trailerCache = mutableMapOf<String, List<MetaTrailer>>()
-    private val personCache = mutableMapOf<String, PersonDetail>()
-    private val entityBrowseCache = mutableMapOf<String, TmdbEntityBrowseData>()
-    private val entityHeaderCache = mutableMapOf<String, TmdbEntityHeader>()
-    private val entityRailCache = mutableMapOf<String, List<MetaPreview>>()
+    private val episodeCache = lruMap<Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>(64)
+    private val moreLikeThisCache = lruMap<List<MetaPreview>>(64)
+    private val collectionCache = lruMap<Pair<String?, List<MetaPreview>>>(64)
+    private val trailerCache = lruMap<List<MetaTrailer>>(128)
+    private val personCache = lruMap<PersonDetail>(128)
+    private val entityBrowseCache = lruMap<TmdbEntityBrowseData>(64)
+    private val entityHeaderCache = lruMap<TmdbEntityHeader>(64)
+    private val entityRailCache = lruMap<List<MetaPreview>>(64)
     private val backdropCache = linkedMapOf<String, String?>()
     private val backdropCacheMutex = Mutex()
     private val backdropRequests = Semaphore(4)

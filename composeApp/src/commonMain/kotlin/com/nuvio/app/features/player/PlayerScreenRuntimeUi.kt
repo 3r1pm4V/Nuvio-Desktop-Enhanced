@@ -201,6 +201,9 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     var filteredHlsSourceUrl by remember(activeSourceUrl, activeStreamType, activeSourceHeaders, shouldFilterHlsAds) {
         mutableStateOf<String?>(if (shouldFilterHlsAds) null else activeSourceUrl)
     }
+    DisposableEffect(Unit) {
+        onDispose { HlsAdFilterProxy.clear() }
+    }
     LaunchedEffect(activeSourceUrl, activeStreamType, activeSourceHeaders, shouldFilterHlsAds) {
         if (shouldFilterHlsAds) {
             filteredHlsSourceUrl = HlsAdFilterProxy.resolvePlaybackUrl(

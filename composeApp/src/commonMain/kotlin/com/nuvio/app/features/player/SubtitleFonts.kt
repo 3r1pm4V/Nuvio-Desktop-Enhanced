@@ -17,12 +17,21 @@ internal const val MaxSubtitleFontBytes = 10 * 1024 * 1024
 internal data class SubtitleFont(val id: String, val name: String)
 
 internal object SubtitleFonts {
-    fun installed(): List<SubtitleFont> = runCatching {
-        val bytes = SubtitleFontStorage.read("fonts.json") ?: return emptyList()
-        Json.decodeFromString<List<SubtitleFont>>(bytes.decodeToString()).filter {
-            it.id.matches(Regex("custom-[a-f0-9-]{36}"))
-        }
-    }.getOrDefault(emptyList())
+    private val customFontIdRegex = Regex("custom-[a-f0-9-]{36}")
+    @kotlin.concurrent.Volatile
+    private var cachedFonts: List<SubtitleFont>? = null
+
+    fun installed(): List<SubtitleFont> {
+        cachedFonts?.let { return it }
+        val loaded = runCatching {
+            val bytes = SubtitleFontStorage.read("fonts.json") ?: return@runCatching emptyList()
+            Json.decodeFromString<List<SubtitleFont>>(bytes.decodeToString()).filter {
+                it.id.matches(customFontIdRegex)
+            }
+        }.getOrDefault(emptyList())
+        cachedFonts = loaded
+        return loaded
+    }
 
     @OptIn(ExperimentalUuidApi::class)
     fun import(name: String, bytes: ByteArray): SubtitleFont {
@@ -32,8 +41,10 @@ internal object SubtitleFonts {
         val font = SubtitleFont("custom-${Uuid.random()}", name.substringBeforeLast('.').take(80))
         SubtitleFontStorage.write(font.id, bytes)
         try {
-            requireNotNull(SubtitleFontStorage.fontFamily(font.id))
-            SubtitleFontStorage.write("fonts.json", Json.encodeToString(fonts + font).encodeToByteArray())
+            SubtitleFontStorage.fontFamily(font.id)!!
+            val updated = fonts + font
+            SubtitleFontStorage.write("fonts.json", Json.encodeToString(updated).encodeToByteArray())
+            cachedFonts = updated
         } catch (error: Exception) {
             SubtitleFontStorage.remove(font.id)
             throw error
@@ -42,7 +53,9 @@ internal object SubtitleFonts {
     }
 
     fun remove(id: String) {
-        SubtitleFontStorage.write("fonts.json", Json.encodeToString(installed().filterNot { it.id == id }).encodeToByteArray())
+        val updated = installed().filterNot { it.id == id }
+        SubtitleFontStorage.write("fonts.json", Json.encodeToString(updated).encodeToByteArray())
+        cachedFonts = updated
         SubtitleFontStorage.remove(id)
     }
 }

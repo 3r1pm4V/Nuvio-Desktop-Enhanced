@@ -683,6 +683,7 @@ DWORD gWebView2WarmupThreadId = 0;
 bool gWebView2WarmupStarted = false;
 bool gWebView2WarmupReady = false;
 bool gWebView2WarmupSucceeded = false;
+bool gWebView2WarmupExited = false;
 
 void notifyWebView2WarmupReady(bool succeeded) {
     {
@@ -827,6 +828,10 @@ void runWebView2WarmupThread(std::string controlsUrl) {
     if (didOleInitialize) {
         OleUninitialize();
     }
+    {
+        std::lock_guard<std::mutex> lock(gWebView2WarmupMutex);
+        gWebView2WarmupExited = true;
+    }
 }
 
 bool startWebView2Warmup(const std::string &controlsUrl) {
@@ -836,6 +841,8 @@ bool startWebView2Warmup(const std::string &controlsUrl) {
             gWebView2WarmupStarted = true;
             gWebView2WarmupReady = false;
             gWebView2WarmupSucceeded = false;
+            gWebView2WarmupExited = false;
+            gWebView2WarmupThreadId = 0;
             gWebView2WarmupThread = std::thread(runWebView2WarmupThread, controlsUrl);
         }
     }
@@ -859,13 +866,11 @@ void stopWebView2Warmup() {
         gWebView2WarmupCv.wait_for(
             lock,
             std::chrono::seconds(1),
-            []() { return gWebView2WarmupThreadId != 0; }
+            []() { return gWebView2WarmupThreadId != 0 || gWebView2WarmupExited; }
         );
-        threadId = gWebView2WarmupThreadId;
-    }
-
-    if (threadId != 0) {
-        PostThreadMessageW(threadId, WM_QUIT, 0, 0);
+        if (gWebView2WarmupThreadId != 0 && !gWebView2WarmupExited) {
+            PostThreadMessageW(gWebView2WarmupThreadId, WM_QUIT, 0, 0);
+        }
     }
 
     {
@@ -889,6 +894,11 @@ void stopWebView2Warmup() {
 
 class WindowsMpvWebPlayer : public std::enable_shared_from_this<WindowsMpvWebPlayer> {
     bool audioErrorSeen = false;
+    std::mutex jniSinkMutex;
+    std::atomic_bool tracksDirty{true};
+    int syncControlsTickCount = 0;
+    std::string cachedAudioTracksJson = "[]";
+    std::string cachedSubtitleTracksJson = "[]";
     struct InitializationState {
         std::mutex mutex;
         std::condition_variable cv;
@@ -936,7 +946,12 @@ public:
         );
 
         std::unique_lock<std::mutex> lock(initState->mutex);
-        initState->cv.wait(lock, [&]() { return initState->complete; });
+        if (!initState->cv.wait_for(lock, std::chrono::seconds(15), [&]() { return initState->complete; })) {
+            lock.unlock();
+            shuttingDown.store(true);
+            joinOrDetach(uiThread);
+            throw std::runtime_error("Timed out waiting for native player UI initialization");
+        }
         if (!initState->failure.empty()) {
             lock.unlock();
             if (uiThread.joinable()) {
@@ -948,8 +963,8 @@ public:
 
     // Waits a bounded time for a thread to finish, then gives up and detaches it. Shutdown must
     // always complete: a thread that never returns must not strand the player's windows alive.
-    static void joinOrDetach(std::thread &thread) {
-        if (!thread.joinable()) return;
+    static bool joinOrDetach(std::thread &thread) {
+        if (!thread.joinable()) return true;
         auto finished = std::make_shared<std::atomic_bool>(false);
         std::thread waiter([worker = std::move(thread), finished]() mutable {
             worker.join();
@@ -961,8 +976,10 @@ public:
         }
         if (finished->load()) {
             waiter.join();
+            return true;
         } else {
             waiter.detach();
+            return false;
         }
     }
 
@@ -995,9 +1012,9 @@ public:
                 mpvApi().wakeup(mpv);
             }
         }
-        // Bounded: if a thread will not finish we detach rather than block dispose forever.
-        joinOrDetach(eventThread);
-        {
+        // Bounded: only destroy mpv if eventThread joined cleanly so a detached thread cannot UAF mpv.
+        const bool eventJoined = joinOrDetach(eventThread);
+        if (eventJoined) {
             std::lock_guard<std::mutex> lock(mpvMutex);
             if (mpv) {
                 mpvApi().terminateDestroy(mpv);
@@ -1008,20 +1025,23 @@ public:
             joinOrDetach(uiThread);
         }
 
-        if (eventSink) {
-            bool didAttach = false;
-            JNIEnv *env = jniEnvDidAttach(&didAttach);
-            if (env) {
-                env->DeleteGlobalRef(eventSink);
+        {
+            std::lock_guard<std::mutex> sinkLock(jniSinkMutex);
+            if (eventSink) {
+                bool didAttach = false;
+                JNIEnv *env = jniEnvDidAttach(&didAttach);
+                if (env) {
+                    env->DeleteGlobalRef(eventSink);
+                }
+                if (didAttach && javaVm) {
+                    javaVm->DetachCurrentThread();
+                }
+                eventSink = nullptr;
             }
-            if (didAttach) {
-                javaVm->DetachCurrentThread();
-            }
-            eventSink = nullptr;
+            eventMethod = nullptr;
+            logMethod = nullptr;
+            javaVm = nullptr;
         }
-        eventMethod = nullptr;
-        logMethod = nullptr;
-        javaVm = nullptr;
     }
 
     void processUiTasks() {
@@ -1100,6 +1120,12 @@ public:
 
     void syncNativeBounds(int width, int height) {
         if (shuttingDown.load() || width <= 0 || height <= 0) return;
+        if (GetCurrentThreadId() != uiThreadId) {
+            postUiTask([self = shared_from_this(), width, height]() {
+                self->syncNativeBounds(width, height);
+            });
+            return;
+        }
         if (hostHwnd && IsWindow(hostHwnd)) {
             SetWindowPos(hostHwnd, nullptr, 0, 0, width, height,
                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
@@ -1108,7 +1134,7 @@ public:
             SetWindowPos(containerHwnd, nullptr, 0, 0, width, height,
                          SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
         }
-        layoutNativeSubviewsAsync();
+        layoutNativeSubviews();
     }
 
     void layoutNativeSubviewsAsync() {
@@ -1679,8 +1705,11 @@ private:
     }
 
     void sendUiTask(std::function<void()> task) {
-        if (GetCurrentThreadId() == uiThreadId || !messageHwnd) {
+        if (GetCurrentThreadId() == uiThreadId) {
             task();
+            return;
+        }
+        if (!messageHwnd) {
             return;
         }
 
@@ -2022,8 +2051,12 @@ private:
         bool paused = isPaused();
         bool loading = isLoading();
         syncSubtitleTrackOverride();
-        std::string audioTracks = audioTracksJson();
-        std::string subtitleTracks = subtitleTracksJson();
+        if (tracksDirty.exchange(false) || (syncControlsTickCount++ % 6 == 0)) {
+            cachedAudioTracksJson = audioTracksJson();
+            cachedSubtitleTracksJson = subtitleTracksJson();
+        }
+        const std::string &audioTracks = cachedAudioTracksJson;
+        const std::string &subtitleTracks = cachedSubtitleTracksJson;
 
         std::ostringstream script;
         script << "window.playerUpdate({duration:" << duration
@@ -2052,6 +2085,7 @@ private:
         }
         if (type == "selectSubtitleTrack") {
             selectSubtitleTrackId((int)std::llround(value));
+            tracksDirty.store(true);
             syncControls();
             return;
         }
@@ -2226,7 +2260,9 @@ private:
     }
 
     void sendPlayerEvent(const std::string &type, double value) {
-        if (!eventSink || !eventMethod) return;
+        if (shuttingDown.load()) return;
+        std::lock_guard<std::mutex> sinkLock(jniSinkMutex);
+        if (!eventSink || !eventMethod || !javaVm) return;
         bool didAttach = false;
         JNIEnv *env = jniEnvDidAttach(&didAttach);
         if (!env) return;
@@ -2245,7 +2281,9 @@ private:
     }
 
     void sendPlayerLog(const char *prefix, int level, const char *text) {
-        if (!eventSink || !logMethod || !text) return;
+        if (shuttingDown.load() || !text) return;
+        std::lock_guard<std::mutex> sinkLock(jniSinkMutex);
+        if (!eventSink || !logMethod || !javaVm) return;
         bool didAttach = false;
         JNIEnv *env = jniEnvDidAttach(&didAttach);
         if (!env) return;
@@ -2518,8 +2556,14 @@ LRESULT CALLBACK messageWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             if (player && wParam == NUVIO_TIMER_ID) player->onTimer();
             return 0;
         case WM_NCDESTROY:
-            gDwmChromeColors.erase(hwnd);
-            gBorderlessFullscreenStates.erase(hwnd);
+            {
+                std::lock_guard<std::mutex> lock(gDwmChromeMutex);
+                gDwmChromeColors.erase(hwnd);
+            }
+            {
+                std::lock_guard<std::mutex> lock(gBorderlessFullscreenMutex);
+                gBorderlessFullscreenStates.erase(hwnd);
+            }
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return 0;
         default:
@@ -2561,8 +2605,14 @@ LRESULT CALLBACK containerWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPA
             return 1;
         }
         case WM_NCDESTROY:
-            gDwmChromeColors.erase(hwnd);
-            gBorderlessFullscreenStates.erase(hwnd);
+            {
+                std::lock_guard<std::mutex> lock(gDwmChromeMutex);
+                gDwmChromeColors.erase(hwnd);
+            }
+            {
+                std::lock_guard<std::mutex> lock(gBorderlessFullscreenMutex);
+                gBorderlessFullscreenStates.erase(hwnd);
+            }
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return 0;
         default:

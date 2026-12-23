@@ -6,4 +6,5 @@ internal actual object HlsAdFilterProxy {
         streamType: String?,
         requestHeaders: Map<String, String>,
     ): String = url
+    actual fun clear() {}
 }

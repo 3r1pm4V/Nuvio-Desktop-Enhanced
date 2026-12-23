@@ -510,10 +510,26 @@ internal object DebridStreamMetadata {
         }
     }
 
+    private val titleRegexCache = object : LinkedHashMap<String, Regex?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex?>?): Boolean =
+            size > 64
+    }
+
     private fun titleRegex(title: String): Regex? {
-        val words = title.lowercase().split(nonAlphanumericRunRegex).filter { it.isNotEmpty() }
-        if (words.isEmpty()) return null
-        return Regex("(^|[^a-z0-9])${words.joinToString("[^a-z0-9]+")}(?=[^a-z0-9]|\$)")
+        val key = title.lowercase()
+        synchronized(titleRegexCache) {
+            if (titleRegexCache.containsKey(key)) return titleRegexCache[key]
+        }
+        val words = key.split(nonAlphanumericRunRegex).filter { it.isNotEmpty() }
+        val compiled = if (words.isEmpty()) {
+            null
+        } else {
+            Regex("(^|[^a-z0-9])${words.joinToString("[^a-z0-9]+")}(?=[^a-z0-9]|\$)")
+        }
+        synchronized(titleRegexCache) {
+            titleRegexCache[key] = compiled
+        }
+        return compiled
     }
 }
 

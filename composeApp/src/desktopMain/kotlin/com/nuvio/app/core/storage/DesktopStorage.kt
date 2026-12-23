@@ -9,12 +9,23 @@ import java.nio.file.Paths
 import java.util.Comparator
 import java.util.Locale
 import java.util.Properties
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.exists
 
 internal object DesktopStorage {
     private val json = Json { ignoreUnknownKeys = true }
     private val log = Logger.withTag("DesktopStorage")
     private val stores = mutableMapOf<String, Store>()
+    private val persistExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "nuvio-storage-persist").apply { isDaemon = true }
+    }.also {
+        Runtime.getRuntime().addShutdownHook(Thread {
+            val snapshot = synchronized(stores) { stores.values.toList() }
+            snapshot.forEach { it.flushPending() }
+        })
+    }
 
     val rootDir: Path by lazy {
         resolveAppDataDir().also { Files.createDirectories(it) }
@@ -84,6 +95,8 @@ internal object DesktopStorage {
         private val lock = Any()
         private val properties = Properties()
         private var loaded = false
+        private var pendingFlush: ScheduledFuture<*>? = null
+        private var dirty = false
 
         fun contains(key: String): Boolean = synchronized(lock) {
             ensureLoaded()
@@ -150,6 +163,9 @@ internal object DesktopStorage {
         }
 
         fun clearInMemory() = synchronized(lock) {
+            pendingFlush?.cancel(false)
+            pendingFlush = null
+            dirty = false
             properties.clear()
             loaded = false
         }
@@ -167,10 +183,23 @@ internal object DesktopStorage {
         }
 
         private fun persist() {
+            dirty = true
+            pendingFlush?.cancel(false)
+            pendingFlush = persistExecutor.schedule({ flushPending() }, 150L, TimeUnit.MILLISECONDS)
+        }
+
+        internal fun flushPending() {
+            val snapshot = synchronized(lock) {
+                pendingFlush?.cancel(false)
+                pendingFlush = null
+                if (!dirty) return
+                dirty = false
+                Properties().apply { putAll(properties) }
+            }
             runCatching {
                 DesktopCache.writeAtomically(file) { pending ->
                     Files.newOutputStream(pending).use { output ->
-                        properties.store(output, "Nuvio desktop preferences")
+                        snapshot.store(output, "Nuvio desktop preferences")
                     }
                 }
             }.onFailure { error -> log.w(error) { "could not save ${file.fileName}" } }
