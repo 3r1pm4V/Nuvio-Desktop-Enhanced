@@ -41,7 +41,9 @@ internal object SubtitleFonts {
         val font = SubtitleFont("custom-${Uuid.random()}", name.substringBeforeLast('.').take(80))
         SubtitleFontStorage.write(font.id, bytes)
         try {
-            SubtitleFontStorage.fontFamily(font.id)!!
+            requireNotNull(SubtitleFontStorage.fontFamily(font.id)) {
+                "Failed to load subtitle font: ${font.id}"
+            }
             val updated = fonts + font
             SubtitleFontStorage.write("fonts.json", Json.encodeToString(updated).encodeToByteArray())
             cachedFonts = updated

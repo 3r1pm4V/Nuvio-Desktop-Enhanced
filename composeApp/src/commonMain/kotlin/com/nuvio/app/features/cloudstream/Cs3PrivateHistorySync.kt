@@ -93,7 +93,7 @@ internal object Cs3HistorySync {
                 dismissedTitleTimestamps[titleKey] = dismissedAt
             }
         }
-        ContinueWatchingPreferencesRepository.addDismissedNextUpKey("$DISMISS_PREFIX$titleKey:$dismissedAt")
+        ContinueWatchingPreferencesRepository.replaceDismissedNextUpKey("$DISMISS_PREFIX$titleKey:", "$DISMISS_PREFIX$titleKey:$dismissedAt")
         val filtered = current.rows.filterNot { it.title_key == titleKey && it.last_watched <= dismissedAt }
         if (filtered.size != current.rows.size) {
             _state.value = current.copy(rows = filtered)
@@ -338,6 +338,7 @@ internal object Cs3HistorySync {
 
     private suspend fun stopLocked() {
         Cs3PortedWriteback.clear()
+        synchronized(dismissedLock) { dismissedTitleTimestamps.clear() }
         val oldJob = job
         job = null
         jobScope = null

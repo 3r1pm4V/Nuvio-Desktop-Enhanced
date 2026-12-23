@@ -131,6 +131,8 @@ internal object HlsDiscontinuityAdFilter {
         var activeMapLine: String? = null
         val kept = mutableListOf<KeptBlock>()
         var removedCount = 0
+        var removedLeadingSegments = 0
+        var removedLeadingDiscontinuities = 0
         var removedSinceLastKept = false
 
         blocks.forEachIndexed { index, block ->
@@ -156,6 +158,10 @@ internal object HlsDiscontinuityAdFilter {
             if (isAd) {
                 removedCount++
                 removedSinceLastKept = true
+                if (kept.isEmpty()) {
+                    removedLeadingSegments += block.lines.count { it.trim().startsWith("#EXTINF:") }
+                    if (index > 0) removedLeadingDiscontinuities++
+                }
                 // Keep initial key/map if declared before the first kept block (e.g. pre-roll),
                 // otherwise restore the pre-ad main stream key/map.
                 if (blockKeyAtStart != null) activeKeyLine = blockKeyAtStart
@@ -172,7 +178,21 @@ internal object HlsDiscontinuityAdFilter {
         if (removedCount == 0 || kept.isEmpty()) return null
 
         val out = StringBuilder(content.length)
-        header.forEach { out.append(it).append('\n') }
+        header.forEach { rawHeader ->
+            val trimmed = rawHeader.trim()
+            val adjusted = when {
+                removedLeadingSegments > 0 && trimmed.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> {
+                    val seq = trimmed.removePrefix("#EXT-X-MEDIA-SEQUENCE:").trim().toLongOrNull()
+                    if (seq != null) "#EXT-X-MEDIA-SEQUENCE:${seq + removedLeadingSegments}" else rawHeader
+                }
+                removedLeadingDiscontinuities > 0 && trimmed.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:") -> {
+                    val seq = trimmed.removePrefix("#EXT-X-DISCONTINUITY-SEQUENCE:").trim().toLongOrNull()
+                    if (seq != null) "#EXT-X-DISCONTINUITY-SEQUENCE:${seq + removedLeadingDiscontinuities}" else rawHeader
+                }
+                else -> rawHeader
+            }
+            out.append(adjusted).append('\n')
+        }
         kept.forEachIndexed { idx, block ->
             if (idx > 0) out.append("#EXT-X-DISCONTINUITY\n")
             block.inheritedKey?.let { out.append(it).append('\n') }

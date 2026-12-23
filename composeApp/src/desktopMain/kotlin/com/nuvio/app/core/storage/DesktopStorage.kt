@@ -93,6 +93,7 @@ internal object DesktopStorage {
         private val file: Path,
     ) {
         private val lock = Any()
+        private val writeLock = Any()
         private val properties = Properties()
         private var loaded = false
         private var pendingFlush: ScheduledFuture<*>? = null
@@ -196,13 +197,15 @@ internal object DesktopStorage {
                 dirty = false
                 Properties().apply { putAll(properties) }
             }
-            runCatching {
-                DesktopCache.writeAtomically(file) { pending ->
-                    Files.newOutputStream(pending).use { output ->
-                        snapshot.store(output, "Nuvio desktop preferences")
+            synchronized(writeLock) {
+                runCatching {
+                    DesktopCache.writeAtomically(file) { pending ->
+                        Files.newOutputStream(pending).use { output ->
+                            snapshot.store(output, "Nuvio desktop preferences")
+                        }
                     }
-                }
-            }.onFailure { error -> log.w(error) { "could not save ${file.fileName}" } }
+                }.onFailure { error -> log.w(error) { "could not save ${file.fileName}" } }
+            }
         }
     }
 }

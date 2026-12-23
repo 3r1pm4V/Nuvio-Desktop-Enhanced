@@ -948,8 +948,7 @@ public:
         std::unique_lock<std::mutex> lock(initState->mutex);
         if (!initState->cv.wait_for(lock, std::chrono::seconds(15), [&]() { return initState->complete; })) {
             lock.unlock();
-            shuttingDown.store(true);
-            joinOrDetach(uiThread);
+            shutdown();
             throw std::runtime_error("Timed out waiting for native player UI initialization");
         }
         if (!initState->failure.empty()) {
@@ -1289,10 +1288,11 @@ public:
         if (!mpv) return;
         if (trackId < 0) {
             mpvApi().setPropertyString(mpv, "aid", "no");
-            return;
+        } else {
+            int64_t id = trackId;
+            mpvApi().setProperty(mpv, "aid", MPV_FORMAT_INT64, &id);
         }
-        int64_t id = trackId;
-        mpvApi().setProperty(mpv, "aid", MPV_FORMAT_INT64, &id);
+        tracksDirty.store(true);
     }
 
     void setAudioLanguages(const std::string &languages) {
@@ -1307,10 +1307,11 @@ public:
         if (!mpv) return;
         if (trackId < 0) {
             mpvApi().setPropertyString(mpv, "sid", "no");
-            return;
+        } else {
+            int64_t id = trackId;
+            mpvApi().setProperty(mpv, "sid", MPV_FORMAT_INT64, &id);
         }
-        int64_t id = trackId;
-        mpvApi().setProperty(mpv, "sid", MPV_FORMAT_INT64, &id);
+        tracksDirty.store(true);
     }
 
     void addSubtitleUrl(const std::string &url) {
@@ -1710,6 +1711,9 @@ private:
             return;
         }
         if (!messageHwnd) {
+            if (!shuttingDown.load()) {
+                sendPlayerLog("player_bridge", MPV_LOG_LEVEL_WARN, "sendUiTask dropped: messageHwnd is null");
+            }
             return;
         }
 
@@ -2232,6 +2236,9 @@ private:
                     }
                     sendPlayerLog(message->prefix, message->log_level, message->text);
                 }
+            }
+            if (event->event_id == MPV_EVENT_FILE_LOADED) {
+                tracksDirty.store(true);
             }
             if (event->event_id == MPV_EVENT_VIDEO_RECONFIG) {
                 updateRtxVideoFilter();

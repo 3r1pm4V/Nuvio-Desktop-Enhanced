@@ -43,6 +43,19 @@ object TmdbMetadataService {
         }
     }
 
+    private class SynchronizedLruCache<V>(private val maxEntries: Int) {
+        private val lock = SynchronizedObject()
+        private val map = object : LinkedHashMap<String, V>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean =
+                size > maxEntries
+        }
+
+        operator fun get(key: String): V? = synchronized(lock) { map[key] }
+        operator fun set(key: String, value: V) {
+            synchronized(lock) { map[key] = value }
+        }
+    }
+
     private fun <V> lruMap(maxEntries: Int): MutableMap<String, V> =
         object : LinkedHashMap<String, V>(64, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean =
@@ -51,14 +64,14 @@ object TmdbMetadataService {
 
     private val enrichmentCache = lruMap<TmdbEnrichment>(128)
     private val enrichmentCacheLock = SynchronizedObject()
-    private val episodeCache = lruMap<Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>(64)
-    private val moreLikeThisCache = lruMap<List<MetaPreview>>(64)
-    private val collectionCache = lruMap<Pair<String?, List<MetaPreview>>>(64)
-    private val trailerCache = lruMap<List<MetaTrailer>>(128)
-    private val personCache = lruMap<PersonDetail>(128)
-    private val entityBrowseCache = lruMap<TmdbEntityBrowseData>(64)
-    private val entityHeaderCache = lruMap<TmdbEntityHeader>(64)
-    private val entityRailCache = lruMap<List<MetaPreview>>(64)
+    private val episodeCache = SynchronizedLruCache<Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>(64)
+    private val moreLikeThisCache = SynchronizedLruCache<List<MetaPreview>>(64)
+    private val collectionCache = SynchronizedLruCache<Pair<String?, List<MetaPreview>>>(64)
+    private val trailerCache = SynchronizedLruCache<List<MetaTrailer>>(128)
+    private val personCache = SynchronizedLruCache<PersonDetail>(128)
+    private val entityBrowseCache = SynchronizedLruCache<TmdbEntityBrowseData>(64)
+    private val entityHeaderCache = SynchronizedLruCache<TmdbEntityHeader>(64)
+    private val entityRailCache = SynchronizedLruCache<List<MetaPreview>>(64)
     private val backdropCache = linkedMapOf<String, String?>()
     private val backdropCacheMutex = Mutex()
     private val backdropRequests = Semaphore(4)

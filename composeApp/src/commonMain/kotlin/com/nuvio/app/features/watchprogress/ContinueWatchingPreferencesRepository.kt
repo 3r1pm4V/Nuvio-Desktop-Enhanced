@@ -161,6 +161,18 @@ object ContinueWatchingPreferencesRepository {
         persist()
     }
 
+    fun replaceDismissedNextUpKey(prefix: String, key: String) {
+        ensureLoaded()
+        val normalizedKey = key.trim().substringBefore("|")
+        if (normalizedKey.isBlank()) return
+        val current = _uiState.value.dismissedNextUpKeys
+        val filtered = current.filterNot { it.startsWith(prefix) && it != normalizedKey }.toSet()
+        val updated = filtered + normalizedKey
+        if (updated == current) return
+        _uiState.value = _uiState.value.copy(dismissedNextUpKeys = updated)
+        persist()
+    }
+
     fun setShowResumePromptOnLaunch(enabled: Boolean) {
         ensureLoaded()
         _uiState.value = _uiState.value.copy(showResumePromptOnLaunch = enabled)
